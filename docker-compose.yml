@@ -19,6 +19,10 @@ services:
       # to it die with HeadersOverflowError (proxy 502s, driver
       # bootstrap failures). 128KB gives Google's header pile room.
       NODE_OPTIONS: --max-http-header-size=131072
+      # Duck.ai 418s datacenter IPs even with a solved challenge — set this
+      # to a clean egress proxy URL (http(s)://) to route DuckDuckGo calls
+      # through it; empty (default) means direct egress.
+      LLMSWITCH_DDG_PROXY: ${LLMSWITCH_DDG_PROXY:-}
     depends_on:
       - browser-bridge
 
