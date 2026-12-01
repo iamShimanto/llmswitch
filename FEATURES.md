@@ -703,3 +703,35 @@ manual Discover click, and the provider Test endpoint maps the
 backend's "not supported when using Codex with a ChatGPT account"
 failure to the plain activation message (codexTestError) instead of
 the raw truncated upstream error.
+
+## 2026-12-01 — DuckDuckGo solver freshness fix + LLMSWITCH_DDG_PROXY egress option
+
+DuckDuckGo AI Chat had been dead since 26 Nov 2026 (last success 26 Nov
+18:52 Dhaka): every model failed with upstream HTTP 418. Diagnosis, all
+verified live: (1) the solver itself was stale in two places — the live
+homepage's fe-version dropped its trailing `-<hex>` suffix
+(`serp_20261201_105407_ET`), so the old extractor pattern never matched
+and every chat silently sent the April-2026 fallback version; and the
+entry bundle became cache-busted (`entry.duckai.<hash>.js`), so the
+solved challenge's `meta.stack` pointed at a bundle that no longer
+exists. Both are now extracted live from the homepage warm-up
+(extractDuckAiFeVersion / extractDuckAiBundlePath, with the solver
+receiving the live bundle path). (2) Even with the fix, both the Sydney
+VPS and this dev VM still 418 (ERR_CHALLENGE / ERR_BN_LIMIT) while the
+owner's residential Chrome at duck.ai works fine — Duck.ai refuses
+flagged datacenter IPs regardless of a solved challenge. So all
+Duck.ai calls can now be routed through a clean egress proxy:
+LLMSWITCH_DDG_PROXY (full http(s):// URL, wired into docker-compose
+as `${LLMSWITCH_DDG_PROXY:-}`, unset by default). The executor uses
+undici's own fetch + ProxyAgent for the proxy path (new `undici@^7`
+dependency in @llmswitch/core — the production image runs Node 22 /
+bundled undici 6, and passing a foreign-major dispatcher to the global
+fetch is fragile); an invalid value fails fast with a clear config
+error, and the 418 message now names the env var. Proven live from
+this dev VM through a chained CONNECT proxy to duck.ai (the 418 came
+back through the proxy — the plumbing works; the IP is still flagged).
+Still needed from the owner: a clean (residential / unflagged)
+proxy URL to set as LLMSWITCH_DDG_PROXY — without it, DDG stays
+418 on the VPS. The OmniRoute reference in ~/workspace/omni-ref holds
+no DuckDuckGo code (muse-* files only), so the fix was derived from
+live observation of duck.ai instead.

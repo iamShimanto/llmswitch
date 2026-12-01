@@ -21,6 +21,7 @@
  * the router's fallback chain moves on to the next provider.
  */
 import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { fetch as undiciFetch, ProxyAgent } from "undici";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -44,9 +45,9 @@ const BROWSER_HEADERS: Record<string, string> = {
 };
 
 /** Solve an x-vqd-hash-1 challenge payload (injectable for tests). */
-export type DdgChallengeSolver = (hash1: string) => Promise<string>;
-const defaultSolver: DdgChallengeSolver = (hash1) =>
-  solveDuckDuckGoChallenge(hash1, BROWSER_HEADERS["user-agent"]);
+export type DdgChallengeSolver = (hash1: string, opts?: { bundlePath?: string }) => Promise<string>;
+const defaultSolver: DdgChallengeSolver = (hash1, opts) =>
+  solveDuckDuckGoChallenge(hash1, BROWSER_HEADERS["user-agent"], opts ?? {});
 
 /**
  * Duck.ai rejects `system`/`tool` roles — chat accepts user/assistant only.
@@ -92,8 +93,32 @@ function reasoningEffort(model: string): string {
   return "none";
 }
 
-const FE_VERSION_PATTERN = /serp_\d{8}_\d{6}_[A-Z]{2}-[0-9a-f]{20,40}/;
+/**
+ * Duck.ai's homepage embeds the live FE version as `serp_YYYYMMDD_HHMMSS_TZ`
+ * (since ~Dec 2026 the trailing `-<40 hex>` suffix is gone — the old pattern
+ * requiring it stopped matching, so every chat silently sent the stale
+ * April-2026 fallback version and upstream 418'd ERR_CHALLENGE).
+ */
+const FE_VERSION_PATTERN = /serp_\d{8}_\d{6}_[A-Z]{2}(?:-[0-9a-f]{20,40})?/;
 const DEFAULT_FE_VERSION = "serp_20260424_180649_ET-0bdc33b2a02ebf8f235def65d887787f694720a1";
+
+/** Extract the live x-fe-version token from the duck.ai homepage HTML. */
+export function extractDuckAiFeVersion(html: string): string | null {
+  return html.match(FE_VERSION_PATTERN)?.[0] ?? null;
+}
+
+/** The live entry bundle is cache-busted: entry.duckai.<hash>.js. */
+const BUNDLE_PATH_PATTERN = /\/dist\/duckai-dist\/entry\.duckai\.[0-9a-f]{8,}\.js/;
+
+/**
+ * Extract the live entry-bundle path from the duck.ai homepage HTML.
+ * The solved challenge's `meta.stack` must point at this exact bundle —
+ * the old hardcoded unhashed `/dist/duckai-dist/entry.duckai.js` no longer
+ * exists on the live site, which upstream can reject as ERR_CHALLENGE.
+ */
+export function extractDuckAiBundlePath(html: string): string | null {
+  return html.match(BUNDLE_PATH_PATTERN)?.[0] ?? null;
+}
 
 /** Extract text from one Duck.ai SSE payload (`message` or `content` field). */
 function fragmentText(data: unknown): string {
@@ -126,7 +151,8 @@ function ddgErrorMessage(status: number, bodyText: string): string {
       return (
         `DuckDuckGo AI Chat anti-bot challenge (${String(parsed.type)}): the challenge was ` +
         "solved but Duck.ai still refused this session (HTTP 418) — the IP may be flagged; " +
-        "retry later or from a residential IP."
+        "retry later, or route DuckDuckGo through a clean egress proxy via the " +
+        "LLMSWITCH_DDG_PROXY env var (http(s):// proxy URL)."
       );
     }
     if (typeof parsed.type === "string") return `DuckDuckGo AI Chat error: ${parsed.type}`;
@@ -134,10 +160,44 @@ function ddgErrorMessage(status: number, bodyText: string): string {
     /* not JSON — fall through */
   }
   if (status === 418) {
-    return "DuckDuckGo AI Chat answered HTTP 418 (anti-bot challenge) — anonymous access is blocked from this IP.";
+    return (
+      "DuckDuckGo AI Chat answered HTTP 418 (anti-bot challenge) — anonymous access is blocked " +
+      "from this IP; set LLMSWITCH_DDG_PROXY to a clean egress proxy to route around it."
+    );
   }
   return `DuckDuckGo AI Chat upstream ${status}: ${bodyText.slice(0, 200)}`;
 }
+
+/**
+ * Optional egress proxy for Duck.ai calls only (LLMSWITCH_DDG_PROXY, a full
+ * http(s):// proxy URL). Duck.ai 418s datacenter IPs even with a solved
+ * challenge — the only way around it is a clean egress IP. Unset (the
+ * default) means direct egress. An invalid value fails fast with a clear
+ * config error instead of a cryptic upstream failure.
+ *
+ * Proxied calls go through undici's OWN fetch (not the global one): the
+ * production image runs Node 22 (bundled undici 6) while this package ships
+ * undici 7, and passing a foreign-major dispatcher to the global fetch is
+ * fragile (it threw `invalid onRequestStart` on Node 24 with undici 8).
+ * undiciFetch + its own ProxyAgent is version-consistent by construction.
+ */
+export function ddgProxyDispatcher(): ProxyAgent | undefined {
+  const raw = (process.env.LLMSWITCH_DDG_PROXY ?? "").trim();
+  if (!raw) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`LLMSWITCH_DDG_PROXY is set but not a valid URL: ${raw}`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`LLMSWITCH_DDG_PROXY must be an http(s):// proxy URL, got: ${raw}`);
+  }
+  return new ProxyAgent(url.toString());
+}
+
+/** Minimal fetch shape the executor needs (string URL + init). */
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** Catalog model id that routes to Duck.ai image generation. */
 export const DDG_IMAGE_MODEL = "duck-image";
@@ -148,6 +208,7 @@ interface DdgSession {
   vqd4: string | null;
   solvedHash1: string | null;
   feVersion: string;
+  fetchFn: FetchLike;
   cookieHeader: () => string;
 }
 
@@ -163,6 +224,18 @@ async function openDdgSession(
   solve: DdgChallengeSolver,
 ): Promise<DdgSession> {
   const jar = new Map<string, string>();
+  // Fail fast on a misconfigured proxy (throws before any upstream call).
+  // When a proxy is set, all Duck.ai calls go through undici's own fetch
+  // with the ProxyAgent (see ddgProxyDispatcher); otherwise the injected
+  // fetch is used unchanged (keeps the unit-test seams working).
+  const dispatcher = ddgProxyDispatcher();
+  const doFetch: FetchLike = dispatcher
+    ? ((url, init) =>
+        undiciFetch(
+          url,
+          { ...(init ?? {}), dispatcher } as Parameters<typeof undiciFetch>[1],
+        ) as unknown as Promise<Response>)
+    : (url, init) => fetchFn(url, init);
   const harvest = (res: Response) => {
     try {
       for (const sc of res.headers.getSetCookie()) {
@@ -176,15 +249,17 @@ async function openDdgSession(
   };
   const cookieHeader = () => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
   let feVersion = DEFAULT_FE_VERSION;
+  let bundlePath: string | null = null;
   try {
-    const home = await fetchFn(`${base}/`, { headers: { ...BROWSER_HEADERS }, signal: ctrl.signal });
+    const home = await doFetch(`${base}/`, { headers: { ...BROWSER_HEADERS }, signal: ctrl.signal });
     harvest(home);
     const html = await home.text().catch(() => "");
-    feVersion = html.match(FE_VERSION_PATTERN)?.[0] ?? feVersion;
+    feVersion = extractDuckAiFeVersion(html) ?? feVersion;
+    bundlePath = extractDuckAiBundlePath(html);
   } catch {
     /* warm-up is best-effort */
   }
-  const statusRes = await fetchFn(`${base}/duckchat/v1/status`, {
+  const statusRes = await doFetch(`${base}/duckchat/v1/status`, {
     method: "GET",
     headers: {
       ...BROWSER_HEADERS,
@@ -208,7 +283,9 @@ async function openDdgSession(
   let solvedHash1: string | null = null;
   if (vqdHash1) {
     try {
-      solvedHash1 = await solve(vqdHash1);
+      // Pass the live bundle path so meta.stack points at the bundle the
+      // site actually serves today (the solver's unhashed default is stale).
+      solvedHash1 = await solve(vqdHash1, bundlePath ? { bundlePath } : undefined);
     } catch (err) {
       throw new UpstreamError(
         "server_error",
@@ -224,7 +301,7 @@ async function openDdgSession(
       "DuckDuckGo AI Chat status response carried no VQD session token — anonymous session refused (anti-bot?).",
     );
   }
-  return { vqd4, solvedHash1, feVersion, cookieHeader };
+  return { vqd4, solvedHash1, feVersion, fetchFn: doFetch, cookieHeader };
 }
 
 function ddgChatHeaders(session: DdgSession): Record<string, string> {
@@ -279,7 +356,7 @@ export async function executeDuckDuckGoImage(
       canDelegateImageGeneration: true,
       durableStream: durableStream(),
     };
-    const chatRes = await fetchFn(`${base}/duckchat/v1/chat`, {
+    const chatRes = await session.fetchFn(`${base}/duckchat/v1/chat`, {
       method: "POST",
       headers: ddgChatHeaders(session),
       body: JSON.stringify(payload),
@@ -389,7 +466,7 @@ export async function executeDuckDuckGoChat(
       canDelegateImageGeneration: null,
       durableStream: durableStream(),
     };
-    const chatRes = await fetchFn(`${base}/duckchat/v1/chat`, {
+    const chatRes = await session.fetchFn(`${base}/duckchat/v1/chat`, {
       method: "POST",
       headers: ddgChatHeaders(session),
       body: JSON.stringify(payload),
