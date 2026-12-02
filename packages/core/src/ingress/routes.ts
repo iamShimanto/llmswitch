@@ -2403,6 +2403,10 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         {
           strategy: "priority",
           bypassCache: true,
+          // Provider Test tests ONLY the named provider: no cross-provider
+          // fallback, so the error shown is that provider's own error
+          // (a fallback candidate's error used to mask it).
+          pinProvider: true,
           // Cookie/web-chat providers run multi-step flows (challenge
           // solvers, and the ChatGPT browser bridge drives a real page) —
           // 45s is unrealistically tight for them; API providers stay fast-fail.

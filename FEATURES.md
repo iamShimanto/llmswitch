@@ -735,3 +735,18 @@ proxy URL to set as LLMSWITCH_DDG_PROXY — without it, DDG stays
 418 on the VPS. The OmniRoute reference in ~/workspace/omni-ref holds
 no DuckDuckGo code (muse-* files only), so the fix was derived from
 live observation of duck.ai instead.
+
+## 2026-12-02 — Provider Test pinned to one provider (no fallback)
+
+The provider Test endpoint used to route through the normal fallback
+chain: a DuckDuckGo test failed, the router fell back to Codex (which
+also lists gpt-5.6-luna), and the error shown was Codex's dead
+refresh-token 401 — hiding DDG's own 418. The router now takes a
+`pinProvider` route option (pinned "provider:model" only): the pinned
+provider is the whole chain, so a Test failure surfaces that
+provider's own error and `tried` lists only it. Multi-account
+rotation inside the provider is unaffected. The option is passed by
+the Test endpoint only — /v1/*, combos, playground and all real
+traffic keep their fallback behavior. 4 new router tests (pinned
+failure / pinned success / fallback unchanged without the flag /
+bare models not pinned).
