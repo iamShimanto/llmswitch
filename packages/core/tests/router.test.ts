@@ -73,3 +73,53 @@ describe("router fallback", () => {
     await expect(router.route(body)).rejects.toThrow("no providers connected");
   });
 });
+
+describe("router pinProvider", () => {
+  it("pinned failure surfaces only the pinned provider's error (no fallback)", async () => {
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls++;
+      return new Response("boom", { status: 500 });
+    }) as typeof fetch;
+
+    const router = createRouter([prov("a"), prov("b")]);
+    await expect(
+      router.route({ ...body, model: "a:m" }, { fetchFn, pinProvider: true }),
+    ).rejects.toThrow("all providers failed (tried: a):");
+    expect(calls).toBe(1); // never attempted provider b
+  });
+
+  it("pinned success still serves from the pinned provider", async () => {
+    const fetchFn = (async () => jsonResponse("ok")) as typeof fetch;
+    const router = createRouter([prov("a"), prov("b")]);
+    const res = await router.route({ ...body, model: "a:m" }, { fetchFn, pinProvider: true });
+    expect(res.providerId).toBe("a");
+    expect(res.response!.choices[0]!.message.content).toBe("ok");
+  });
+
+  it("without the flag, pinned failure still falls back (unchanged)", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      return calls.length === 1 ? new Response("boom", { status: 500 }) : jsonResponse("ok");
+    }) as typeof fetch;
+
+    const router = createRouter([prov("a"), prov("b")]);
+    const res = await router.route({ ...body, model: "a:m" }, { fetchFn });
+    expect(res.providerId).toBe("b");
+    expect(calls.length).toBe(2);
+  });
+
+  it("bare model names are not pinned (fallback unchanged)", async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      return calls.length === 1 ? new Response("boom", { status: 500 }) : jsonResponse("ok");
+    }) as typeof fetch;
+
+    const router = createRouter([prov("a"), prov("b")]);
+    const res = await router.route({ ...body, model: "m" }, { fetchFn, pinProvider: true });
+    expect(res.providerId).toBe("b");
+    expect(calls.length).toBe(2);
+  });
+});

@@ -67,6 +67,11 @@ export interface RouteOptions {
   comboDepth?: number;
   /** pin execution to one provider account (combo target account pin) */
   forceAccountId?: string;
+  /** test endpoint only: when the requested model is pinned
+   *  ("provider:model"), never fall back to another provider — the
+   *  pinned provider is the whole chain (its own accounts still
+   *  rotate). Real traffic keeps its fallback behavior. */
+  pinProvider?: boolean;
 }
 
 export type RouterEvent =
@@ -629,6 +634,16 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
           stats,
         ),
       ];
+    }
+
+    // Provider Test pins to one provider: when the model is pinned
+    // ("provider:model") and pinProvider is set, the pinned provider
+    // is the whole chain — no cross-provider fallback, so a failure
+    // surfaces that provider's own error instead of the last
+    // fallback candidate's. The pinned provider's accounts still
+    // rotate inside executeWithRotation.
+    if (opts.pinProvider && body.model.includes(":")) {
+      ordered = [target.provider];
     }
 
     // Don't send "auto" traffic to cooling providers unless everything is cooling.
