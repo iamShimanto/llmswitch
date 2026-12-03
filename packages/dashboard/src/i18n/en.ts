@@ -334,6 +334,7 @@ export const en: Record<string, string> = {
   "media.generateTab": "Generate {tab}",
   "orchestration.fanOutTo": "Fan out to {n}",
   "playground.compareModels": "Compare {n} models",
+  "playground.selectProviders": "Select providers to compare",
   "settings.budgetPositive": "Global budget must be a positive number.",
   "settings.savedRestarts": "Saved ✓ — applies immediately, survives restarts.",
   "common.savedCheck": "Saved ✓",
