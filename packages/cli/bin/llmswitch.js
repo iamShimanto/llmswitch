@@ -127,7 +127,17 @@ async function cmdDoctor() {
     s.close();
   } catch { dbOk = false; }
   checks.push([dbOk, `data dir writable (${config.dataDir})`]);
-  const dashBuilt = existsSync(join(process.cwd(), "packages", "dashboard", "dist", "index.html"));
+  // Dashboard dir: resolve from this CLI package's location (the checkout
+  // root is two levels up from packages/cli/bin), NOT process.cwd() — the
+  // doctor is usually run from an arbitrary cwd (F-02, same bug as the
+  // server had). Falls back to the cwd layout for non-checkout installs.
+  const { fileURLToPath } = await import("node:url");
+  const binDir = (await import("node:path")).dirname(fileURLToPath(import.meta.url));
+  const dashCandidates = [
+    (await import("node:path")).join(binDir, "..", "..", "..", "packages", "dashboard", "dist", "index.html"),
+    join(process.cwd(), "packages", "dashboard", "dist", "index.html"),
+  ];
+  const dashBuilt = dashCandidates.some((p) => existsSync(p));
   checks.push([dashBuilt, "dashboard built"]);
   checks.push([!!process.env.SEARCH_API_KEY, "SEARCH_API_KEY set (web search)"]);
   let failed = 0;

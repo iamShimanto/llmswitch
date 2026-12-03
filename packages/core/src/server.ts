@@ -1,5 +1,4 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Alerter } from "./alerts/index.js";
 import { PromptCache } from "./cache/index.js";
@@ -9,6 +8,7 @@ import { createAuth } from "./ingress/auth.js";
 import { DashboardSessions, registerDashboardAuthRoutes } from "./ingress/dashboardAuth.js";
 import { registerRoutes } from "./ingress/routes.js";
 import { Inspector } from "./inspect/index.js";
+import { resolveDashboardDir } from "./paths.js";
 import { RateLimiter } from "./quota/limiter.js";
 import { createRouter, type Router } from "./router/index.js";
 import type { RouterCombo } from "./combos/index.js";
@@ -250,9 +250,13 @@ export function createServer(
   });
   const routingLog = new RoutingEventLog();
 
-  // Dashboard SPA (served when built; absent in pure-API mode)
-  const dashboardDir = join(process.cwd(), "packages", "dashboard", "dist");
-  const hasDashboard = existsSync(join(dashboardDir, "index.html"));
+  // Dashboard SPA (served when built; absent in pure-API mode).
+  // Resolved from the core package location, NOT process.cwd(): `npm
+  // --workspace` runs with cwd=packages/core, which made the dashboard
+  // 404 for every documented dev command (F-02). The cwd layout is kept
+  // as a fallback for non-checkout installs.
+  const dashboardDir = resolveDashboardDir(import.meta.url);
+  const hasDashboard = dashboardDir !== null;
 
   const sessions = new DashboardSessions(store);
   // VS Code token alias: /api/v1/vscode/<gateway-key>/... behaves exactly

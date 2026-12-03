@@ -1,9 +1,28 @@
+import dotenv from "dotenv";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
+import { findRepoRoot } from "./paths.js";
 import { detectLocalProviders } from "./providers/local.js";
 import { registry } from "./providers/registry.js";
 import { createServer, listenWithFallback } from "./server.js";
 import { attachWs } from "./ws/index.js";
 import { Store } from "./store/db.js";
+
+// .env support for source runs (F-03): docker-compose reads .env itself,
+// but a plain `npm run dev` never did — provider keys in .env were silently
+// ignored. Load .env from the cwd first, then from the checkout root, so a
+// repo-root .env works no matter which directory the gateway is started
+// from. dotenv never overrides variables already set in the real
+// environment (or by an earlier file), so explicit env always wins.
+dotenv.config();
+{
+  const repoRoot = findRepoRoot(import.meta.url);
+  if (repoRoot && resolve(repoRoot) !== resolve(process.cwd())) {
+    const rootEnv = join(repoRoot, ".env");
+    if (existsSync(rootEnv)) dotenv.config({ path: rootEnv });
+  }
+}
 
 // Re-exports for the CLI and embedders
 export { loadConfig } from "./config.js";
