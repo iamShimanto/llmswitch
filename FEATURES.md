@@ -810,7 +810,17 @@ code fix existed, docs where it did not:
   (`down -v`, images removed).
 - Core suite: **559/559** (baseline 551 + 8 new). Second fresh-clone pass
   against fixed main: install → build → `npm run dev` → dashboard 200 +
-  bundle 200 → login → llm7 test `ok:true`.
+  bundle 200 → login (`llmswitch`, `isDefault:true`) → catalog 259 with
+  groq connected from a repo-root `.env` → provider test: kilo-gateway
+  `ok:true` (llm7 was 429-exhausted on its shared anonymous allowance
+  that day; the VPS Docker run proved llm7 `ok:true` the same day).
+  Password-reset FAQ command verified verbatim (change password → old
+  password 401 → `sqlite3` delete → restart → `llmswitch` logs in again).
+  One VM-only caveat: this dev VM reaches the internet through an egress
+  proxy, so a gateway started with a clean env (`env -i`) gets `fetch
+  failed` from some keyless upstreams — starting it with the normal shell
+  env (proxy vars present) makes the same tests pass. A real user machine
+  (direct egress) is unaffected.
 - Still needs the owner: npm publish (account blocked — do not attempt
   without him); Windows-only issues (OneDrive lock, long paths) are
   documented from his report, not reproduced on Linux.
