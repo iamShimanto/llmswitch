@@ -91,7 +91,7 @@ curl http://localhost:6000/v1/chat/completions \
 Success looks like a normal OpenAI-style JSON reply with a
 `choices[0].message.content` field. The model `auto` lets the router pick
 the best connected provider; you can also pin one, e.g.
-`groq:llama-3.3-70b-versatile`, or address a combo name (a pre-made
+`groq:openai/gpt-oss-120b`, or address a combo name (a pre-made
 `free-pool` combo ships with the gateway).
 
 Or from Python, with the official OpenAI client:
