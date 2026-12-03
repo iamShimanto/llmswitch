@@ -286,7 +286,7 @@ Available tools: `cursor`, `vscode`, `cline`, `continue`.
 ### Model names
 
 - `auto` — let the router pick the best connected provider for the request.
-- `provider:model` — pin one provider, e.g. `groq:llama-3.3-70b-versatile`
+- `provider:model` — pin one provider, e.g. `groq:openai/gpt-oss-120b`
   or `antigravity:gemini-2.5-pro`.
 - A combo name — route through the combo's target list (§4, Combos).
 
@@ -327,6 +327,7 @@ lives in `data/llmswitch.db`, which `git pull` never touches — but copy the
 | `npx llmswitch` → 404 / `npm install -g llmswitch` → 404 | The package has never been published to npm. | Use clone + build (§2). There is nothing to install from npm yet. |
 | `pnpm: command not found` | Old docs said pnpm; the repo is npm workspaces. | Use `npm install` / `npm run build` / `npm run dev`. |
 | Port 6000 already in use | Another gateway (or another app) holds the port. | The gateway automatically takes the next free port (6001, 6002…) and prints it — just open that port. Or stop the other instance. |
+| Dashboard never loads in desktop Chrome — blank page, `ERR_UNSAFE_PORT` (but `curl http://localhost:6000/api/health` answers) | Port 6000 is on Chromium's unsafe-ports list, so Chrome refuses to connect at all. API clients are unaffected. | Start Chrome with `--explicitly-allowed-ports=6000`, or run the gateway on another port (`PORT=8080 npm run dev` / `PORT=8080` in Docker `-e`). The default port stays 6000 on purpose; the startup log prints this warning. |
 | Login fails with the default password | The password was already changed, or you are looking at a different database (see the two-databases row). | If the password was changed and forgotten, reset it (§10 FAQ). If you have two `data/` folders, keep the repo-root one. |
 | "Change the default password" keeps appearing | You clicked **Later** (it reappears next session) or the password is still the default. | Set a new password (min 8 characters) in the box, or in **Settings → Security**. |
 | Provider Test fails with an auth error (401/403) | The key is wrong, expired, or a placeholder. | Re-copy the key from the provider's console and re-save it on the provider page. A dummy key never connects. |

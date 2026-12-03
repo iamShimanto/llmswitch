@@ -33,9 +33,19 @@ export function webchatSessionPath(id: string, env: NodeJS.ProcessEnv = process.
   return join(dir, accountId ? `${id}--${accountId}.json` : `${id}.json`);
 }
 
-/** Connected check for cookie providers: a cookie session file exists. */
+/**
+ * Connected check for cookie providers: a session file exists AND parses
+ * to a session carrying credentials (non-empty cookies or access token).
+ * A bare/empty/corrupt file used to report "connected" (phantom provider).
+ * Note: this cannot detect *expired* cookies — the session format carries
+ * no expiry, so a stale-but-present session still reports connected until
+ * its first failed use.
+ */
 export function hasWebChatCreds(id: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return WEBCHAT_PROVIDER_IDS.has(id) && existsSync(webchatSessionPath(id, env));
+  if (!WEBCHAT_PROVIDER_IDS.has(id)) return false;
+  const s = readCookieSession(id, env);
+  if (!s) return false;
+  return Boolean((typeof s.cookies === "string" && s.cookies.trim()) || (typeof s.accessToken === "string" && s.accessToken.trim()));
 }
 
 interface StoredCookieSession {

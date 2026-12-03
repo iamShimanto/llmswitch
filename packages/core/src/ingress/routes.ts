@@ -16,7 +16,7 @@ import { replayEntry } from "../inspect/index.js";
 import { truncateMessages } from "../inspect/index.js";
 import { redactEnabled, redactPii } from "../privacy/redact.js";
 import { randomUUID } from "node:crypto";
-import { fanout } from "../playground/index.js";
+import { fanout, displayText } from "../playground/index.js";
 import {
   mintMuseApiKey,
   pollMuseDeviceToken,
@@ -356,7 +356,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         completionTokens: r.usage.completion_tokens,
         costUsd: cost,
         request: truncateMessages(body.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
-        responsePreview: (effPiiRedact() ? redactPii(r.choices[0]?.message.content ?? "").text : (r.choices[0]?.message.content ?? "")).slice(0, 500),
+        responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
         fullBody: body,
       });
       res.json({ ...r, provider: result.providerId, cached: result.cached === true || undefined });
@@ -612,20 +612,110 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     );
   }
 
-  function resolveMediaProvider(modelStr: string): ResolvedProvider | null {
+  // Media capability patterns — mirrors the dashboard Media page
+  // (KIND_MODEL_RE) so the gateway and the UI agree on which models
+  // serve which media API. A chat-only model id never matches these.
+  type MediaKind = "embeddings" | "image" | "speech" | "transcription" | "rerank" | "moderation" | "video";
+  const MEDIA_KIND_RE: Record<MediaKind, RegExp> = {
+    embeddings: /embed/i,
+    image: /dall-e|flux|imagen|stable|sdxl|image|midjourney|ideogram|recraft|gpt-image/i,
+    speech: /tts|text-to-speech|kokoro|chatterbox|audio/i,
+    transcription: /whisper|transcri|speech-to-text|stt/i,
+    rerank: /rerank/i,
+    moderation: /moderation/i,
+    video: /veo|sora|video|kling|runway|luma/i,
+  };
+  const MEDIA_KIND_EXAMPLE: Record<MediaKind, string> = {
+    embeddings: "e.g. text-embedding-3-small",
+    image: "e.g. flux, dall-e-3, gemini-3.1-flash-image",
+    speech: "e.g. tts-1, playai-tts",
+    transcription: "e.g. whisper-large-v3",
+    rerank: "e.g. a rerank model",
+    moderation: "e.g. omni-moderation-latest",
+    video: "e.g. veo, sora, kling",
+  };
+
+  function mediaKindForPath(upstreamPath: string): MediaKind {
+    if (upstreamPath.startsWith("/embeddings") || upstreamPath.startsWith("/multimodal-embeddings")) return "embeddings";
+    if (upstreamPath.startsWith("/images/")) return "image";
+    if (upstreamPath.startsWith("/audio/speech")) return "speech";
+    if (upstreamPath.startsWith("/audio/")) return "transcription";
+    if (upstreamPath.startsWith("/rerank")) return "rerank";
+    if (upstreamPath.startsWith("/moderations")) return "moderation";
+    if (upstreamPath.startsWith("/videos/")) return "video";
+    return "image";
+  }
+
+  function providerServesKind(p: ResolvedProvider, kind: MediaKind): boolean {
+    return p.models.some((m) => MEDIA_KIND_RE[kind].test(m));
+  }
+
+  function resolveMediaProvider(modelStr: string, kind: MediaKind): ResolvedProvider | null {
     if (!modelStr) return null;
     const capable = providers.filter(isMediaCapable);
-    if (modelStr === "auto") return capable[0] ?? null;
+    if (modelStr === "auto") {
+      return capable.find((p) => providerServesKind(p, kind)) ?? null;
+    }
     const colon = modelStr.indexOf(":");
     if (colon > 0) {
       const p = providers.find((x) => x.id === modelStr.slice(0, colon));
-      if (p) return p;
+      // A pinned provider only counts if it advertises a model for this
+      // media type, or the pinned model id itself matches the type.
+      if (p && (providerServesKind(p, kind) || MEDIA_KIND_RE[kind].test(modelStr.slice(colon + 1)))) return p;
+      return null;
     }
-    return (
-      capable.find((x) => x.models.includes(modelStr)) ??
-      capable[0] ??
-      null
-    );
+    // Bare model id: only a provider actually listing it, and only when
+    // the id matches the requested media type.
+    if (!MEDIA_KIND_RE[kind].test(modelStr)) return null;
+    return capable.find((x) => x.models.includes(modelStr)) ?? null;
+  }
+
+  function noMediaProviderMessage(modelStr: string, kind: MediaKind): string {
+    const colon = modelStr.indexOf(":");
+    if (colon > 0) {
+      const id = modelStr.slice(0, colon);
+      if (providers.some((x) => x.id === id)) {
+        return `provider ${id} has no ${kind} model — pick a ${kind}-capable model (${MEDIA_KIND_EXAMPLE[kind]}) or use model "auto"`;
+      }
+    }
+    return `no provider serves ${kind} models — connect a provider with a ${kind} model (${MEDIA_KIND_EXAMPLE[kind]})`;
+  }
+
+  // Media attempts are inspector-visible like chat traffic (Logs, Live,
+  // Activity, Conversations) — previously they never appeared anywhere.
+  function logMediaAttempt(
+    req: Request,
+    opts: {
+      provider: string;
+      model: string;
+      path: string;
+      status: "ok" | "error";
+      latencyMs: number;
+      preview: string;
+      requestText?: string;
+      fullBody?: unknown;
+    },
+  ): void {
+    try {
+      const redact = effPiiRedact() ? (t: string) => redactPii(t).text : undefined;
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: opts.provider,
+        model: opts.model,
+        strategy: "media",
+        status: opts.status,
+        latencyMs: opts.latencyMs,
+        cached: false,
+        promptTokens: 0,
+        completionTokens: 0,
+        costUsd: 0,
+        request: [{ role: "user", content: redact ? redact(opts.requestText ?? `${opts.path} model=${opts.model}`).slice(0, 500) : (opts.requestText ?? `${opts.path} model=${opts.model}`).slice(0, 500) }],
+        responsePreview: (redact ? redact(opts.preview) : opts.preview).slice(0, 500),
+        fullBody: opts.fullBody as never,
+      });
+    } catch {
+      /* logging must never break traffic */
+    }
   }
 
   async function passthroughJson(
@@ -634,15 +724,21 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     upstreamPath: string,
     upstreamBody: unknown,
   ): Promise<void> {
+    const started = Date.now();
     const modelStr = typeof req.body?.model === "string" ? req.body.model : "auto";
-    const p = resolveMediaProvider(modelStr);
+    const kind = mediaKindForPath(upstreamPath);
+    const p = resolveMediaProvider(modelStr, kind);
     if (!p) {
-      res.status(503).json({ error: { message: "no providers connected", type: "upstream_error" } });
+      const message = noMediaProviderMessage(modelStr, kind);
+      logMediaAttempt(req, { provider: "-", model: modelStr, path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message, fullBody: upstreamBody });
+      res.status(503).json({ error: { message, type: "upstream_error" } });
       return;
     }
     if (p.wireFormat !== "openai") {
+      const message = `provider ${p.id} does not support this media API (openai wire required)`;
+      logMediaAttempt(req, { provider: p.id, model: modelStr, path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message, fullBody: upstreamBody });
       res.status(400).json({
-        error: { message: `provider ${p.id} does not support this media API (openai wire required)`, type: "bad_request" },
+        error: { message, type: "bad_request" },
       });
       return;
     }
@@ -665,17 +761,30 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       const text = await upstream.text();
       const uct = upstream.headers.get("content-type") ?? "";
       if (uct.includes("text/html")) {
+        const message = `provider ${p.id} does not support this endpoint (returned an HTML page)`;
+        logMediaAttempt(req, { provider: p.id, model: modelStr, path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message, fullBody: forwardBody });
         res.status(502).json({
-          error: { message: `provider ${p.id} does not support this endpoint (returned an HTML page)`, type: "upstream_error" },
+          error: { message, type: "upstream_error" },
         });
         return;
       }
+      logMediaAttempt(req, {
+        provider: p.id,
+        model: modelStr,
+        path: upstreamPath,
+        status: upstream.ok ? "ok" : "error",
+        latencyMs: Date.now() - started,
+        preview: upstream.ok ? text.slice(0, 500) : text.slice(0, 500),
+        fullBody: forwardBody,
+      });
       res.status(upstream.status);
       const ct = upstream.headers.get("content-type") ?? "application/json";
       res.setHeader("content-type", ct);
       res.send(text);
     } catch (err) {
-      res.status(502).json({ error: { message: err instanceof Error ? err.message : String(err), type: "upstream_error" } });
+      const message = err instanceof Error ? err.message : String(err);
+      logMediaAttempt(req, { provider: p.id, model: modelStr, path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message, fullBody: forwardBody });
+      res.status(502).json({ error: { message, type: "upstream_error" } });
     }
   }
 
@@ -1799,13 +1908,18 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       return;
     }
     const modelStr = req.body.model;
-    const p = resolveMediaProvider(modelStr);
+    const started = Date.now();
+    const p = resolveMediaProvider(modelStr, "speech");
     if (!p) {
-      res.status(503).json({ error: { message: "no providers connected", type: "upstream_error" } });
+      const message = noMediaProviderMessage(modelStr, "speech");
+      logMediaAttempt(req, { provider: "-", model: modelStr, path: "/audio/speech", status: "error", latencyMs: Date.now() - started, preview: message, requestText: String(req.body.input ?? "").slice(0, 200) });
+      res.status(503).json({ error: { message, type: "upstream_error" } });
       return;
     }
     if (p.wireFormat !== "openai") {
-      res.status(400).json({ error: { message: `provider ${p.id} does not support audio`, type: "bad_request" } });
+      const message = `provider ${p.id} does not support audio`;
+      logMediaAttempt(req, { provider: p.id, model: modelStr, path: "/audio/speech", status: "error", latencyMs: Date.now() - started, preview: message, requestText: String(req.body.input ?? "").slice(0, 200) });
+      res.status(400).json({ error: { message, type: "bad_request" } });
       return;
     }
     try {
@@ -1823,24 +1937,36 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       const buf = Buffer.from(await upstream.arrayBuffer());
       const tct = upstream.headers.get("content-type") ?? "";
       if (tct.includes("text/html")) {
+        const message = `provider ${p.id} does not support speech (returned an HTML page)`;
+        logMediaAttempt(req, { provider: p.id, model: modelStr, path: "/audio/speech", status: "error", latencyMs: Date.now() - started, preview: message, requestText: String(req.body.input ?? "").slice(0, 200) });
         res.status(502).json({
-          error: { message: `provider ${p.id} does not support speech (returned an HTML page)`, type: "upstream_error" },
+          error: { message, type: "upstream_error" },
         });
         return;
       }
+      logMediaAttempt(req, { provider: p.id, model: modelStr, path: "/audio/speech", status: upstream.ok ? "ok" : "error", latencyMs: Date.now() - started, preview: upstream.ok ? `[audio ${buf.length} bytes]` : buf.toString("utf8").slice(0, 500), requestText: String(req.body.input ?? "").slice(0, 200) });
       res.status(upstream.status);
       res.setHeader("content-type", tct || "audio/mpeg");
       res.send(buf);
     } catch (err) {
-      res.status(502).json({ error: { message: err instanceof Error ? err.message : String(err), type: "upstream_error" } });
+      const message = err instanceof Error ? err.message : String(err);
+      logMediaAttempt(req, { provider: p.id, model: modelStr, path: "/audio/speech", status: "error", latencyMs: Date.now() - started, preview: message, requestText: String(req.body.input ?? "").slice(0, 200) });
+      res.status(502).json({ error: { message, type: "upstream_error" } });
     }
   });
 
   // multipart forwarded untouched (global json parser skips non-JSON bodies)
   async function passthroughMultipart(req: Request, res: Response, upstreamPath: string): Promise<void> {
-    const p = providers[0] ?? null;
-    if (!p || p.wireFormat !== "openai") {
-      res.status(503).json({ error: { message: "no suitable provider connected", type: "upstream_error" } });
+    const started = Date.now();
+    // Multipart bodies carry no parsed model field, so resolve by media
+    // kind (transcription / image) instead of taking providers[0], which
+    // could be a chat-only provider.
+    const kind = mediaKindForPath(upstreamPath);
+    const p = resolveMediaProvider("auto", kind);
+    if (!p) {
+      const message = noMediaProviderMessage("auto", kind);
+      logMediaAttempt(req, { provider: "-", model: "auto", path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message });
+      res.status(503).json({ error: { message, type: "upstream_error" } });
       return;
     }
     try {
@@ -1854,9 +1980,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         signal: AbortSignal.timeout(300_000),
       });
       const text = await upstream.text();
+      logMediaAttempt(req, { provider: p.id, model: "auto", path: upstreamPath, status: upstream.ok ? "ok" : "error", latencyMs: Date.now() - started, preview: text.slice(0, 500) });
       res.status(upstream.status).setHeader("content-type", "application/json").send(text);
     } catch (err) {
-      res.status(502).json({ error: { message: err instanceof Error ? err.message : String(err), type: "upstream_error" } });
+      const message = err instanceof Error ? err.message : String(err);
+      logMediaAttempt(req, { provider: p.id, model: "auto", path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message });
+      res.status(502).json({ error: { message, type: "upstream_error" } });
     }
   }
 
@@ -2442,7 +2571,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         });
         return;
       }
-      const text = result.response?.choices?.[0]?.message?.content ?? "";
+      const text = displayText(result.response?.choices?.[0]?.message).text;
       inspector.record({
         keyId: null,
         provider: p.id,
@@ -3241,6 +3370,46 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   // report which one the combo would resolve to (first healthy target).
   async function testComboTargets(name: string, message: string) {
     const def = store.getCombo(name);
+    // Pipeline combos have steps, not targets: Test runs the pipeline
+    // end-to-end (same execution as /v1/combos/:name/run) and reports
+    // each step like a router target result.
+    if (def && def.kind === "pipeline" && def.steps && def.steps.length > 0) {
+      const started = Date.now();
+      try {
+        const combo: Combo = { name: def.name, description: def.description, steps: def.steps, createdAt: def.createdAt };
+        const r = await runCombo(combo, message, router);
+        const last = r.steps[r.steps.length - 1];
+        return {
+          ok: true,
+          combo: name,
+          kind: "pipeline",
+          resolvedBy: { steps: r.steps.length, provider: last?.providerId, model: last?.model },
+          results: r.steps.map((s) => ({
+            target: s.model,
+            step: s.step,
+            ok: true,
+            provider: s.providerId,
+            model: s.model,
+            latencyMs: s.latencyMs,
+            text: (s.output ?? "").slice(0, 120),
+          })),
+          provider: last?.providerId,
+          model: last?.model,
+          latencyMs: Date.now() - started,
+          text: (last?.output ?? "").slice(0, 120),
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          combo: name,
+          kind: "pipeline",
+          resolvedBy: null,
+          results: [{ target: def.steps[0]?.model ?? name, ok: false, latencyMs: Date.now() - started, error: (e as Error).message.slice(0, 200) }],
+          latencyMs: Date.now() - started,
+          text: "",
+        };
+      }
+    }
     let targets: Array<{ model: string; accountId?: string | null }> | null = null;
     if (def && (def.kind === "router" || def.targets)) {
       targets = def.targets ?? [];

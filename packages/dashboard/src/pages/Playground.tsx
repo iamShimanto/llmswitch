@@ -57,7 +57,11 @@ export default function Playground() {
         disabled={running || selected.length === 0}
         className="mt-3 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50"
       >
-        {running ? t("common.running") : t("playground.compareModels", { n: selected.length })}
+        {running
+          ? t("common.running")
+          : selected.length === 0
+            ? t("playground.selectProviders")
+            : t("playground.compareModels", { n: selected.length })}
       </button>
       <div className="mt-6 grid gap-4 md:grid-cols-2">
         {results.map((r) => (
@@ -69,6 +73,9 @@ export default function Playground() {
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500">{r.model}</p>
+            {r.reasoningOnly && (
+              <p className="mt-2 text-xs italic text-amber-300">{t("playground.reasoningOnly")}</p>
+            )}
             <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-200">
               {r.ok ? r.text : r.error}
             </p>

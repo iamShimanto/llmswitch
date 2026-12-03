@@ -90,7 +90,7 @@ const SECTIONS: Section[] = [
       { id: "translators", labelKey: "nav.translators" },
       { id: "discovery", labelKey: "nav.discovery" },
       { id: "freetiers", labelKey: "nav.freeTiers" },
-      { id: "explain", labelKey: "nav.routing" },
+      { id: "explain", labelKey: "nav.explain" },
     ],
   },
   {
@@ -240,6 +240,9 @@ function DefaultPasswordPrompt() {
 
   useEffect(() => {
     if (sessionStorage.getItem("llmswitch_pw_prompt") === "later") return;
+    // No session stored: nothing to check — skip the probe so the login
+    // page never logs a failed /api/auth/me request.
+    if (!getSession() && !getAdminKey()) return;
     authApi
       .me()
       .then((m) => {
@@ -330,6 +333,13 @@ function AppInner() {
     // An admin key in the browser is a full credential — no extra login.
     if (getAdminKey()) {
       setAuthed(true);
+      return;
+    }
+    // No session stored: go straight to the login page without probing
+    // /api/auth/me — the probe 401s and Chrome logs it as a failed
+    // resource on the login page.
+    if (!getSession()) {
+      setAuthed(false);
       return;
     }
     authApi
