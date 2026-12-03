@@ -80,6 +80,11 @@ export async function start(): Promise<void> {
 
   log("info", `LLMSwitch v0.1.0 listening on http://${host}:${port}`);
   log("info", `API: http://${host}:${port}/v1   Dashboard: http://${host}:${port}/`);
+  if (port === 6000) {
+    // Chromium refuses port 6000 outright (unsafe-ports list) — the page
+    // stays blank with ERR_UNSAFE_PORT even though the gateway is up.
+    log("warn", "Port 6000 is on Chromium's unsafe-ports list: desktop Chrome shows a blank page (ERR_UNSAFE_PORT). Start Chrome with --explicitly-allowed-ports=6000, or run with PORT=8080.");
+  }
   if (providers.length === 0) {
     log("warn", "No providers connected — set e.g. GROQ_API_KEY and restart.");
   } else {
