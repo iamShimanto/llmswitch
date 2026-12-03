@@ -1,5 +1,26 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-04: **Dashboard audit #2 — all 24 findings closed.** Every
+> item from the 2026-12-04 full-dashboard audit (5 broken, 9 degraded,
+> 4 cosmetic, 6 untested, + 2 open observations) is fixed, verified upstream,
+> confirmed by design, or tested live in a scratch gateway: memory hit-rate
+> and model counts now read live values; media endpoints resolve per media
+> type and log failed attempts; pipeline combos are testable from the
+> dashboard; the Batches Files tab is a real file manager; reasoning-model
+> replies surface their reasoning excerpt in Playground, Inspector, and
+> Provider Test instead of blank text; the login page no longer logs a 401
+> probe with no session stored; port 6000's Chromium unsafe-port block is
+> warned about at startup and documented (default port unchanged). Upstream
+> states verified live with evidence: ovhcloud 429 (rate limit), Pollinations
+> 401 (needs free key), DuckDuckGo challenge-solved-but-418 (IP flagged),
+> Search 503 (no SEARCH_API_KEY). Live-tested in scratch: image generation
+> (Pollinations, keyless), backup create/restore with rollback proof,
+> password-change round-trip, webhook PUT, CLI doctor/chat, MCP stdio,
+> WebSocket chat. Final gates: core suite 569/569, fresh 48-page sweep
+> 0 console errors / 0 failed page-API calls, Obsidian Pro styling intact.
+> Full per-item table in `~/workspace/llmswitch-dashboard-audit-2026-12-04.md`
+> §10; branch `audit-fixes` merged to main.
+
 > UPDATE 2026-12-04: **Obsidian Pro dashboard theme (owner-picked premium direction).**
 > All 48 dashboard pages + Login restyled to the Obsidian Pro tokens from the
 > premium UI samples (concept 01, Linear/Vercel style): near-black dark
