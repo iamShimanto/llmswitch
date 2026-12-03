@@ -753,6 +753,8 @@ bare models not pinned).
 
 ## 2026-12-03 — Fresh-clone fixes + user manual + Docker path
 
+- **`latest` Docker tag now publishes on every main push:** `.github/workflows/docker.yml` previously tagged `latest` only on `v*` releases, so Docker Hub held only `edge` and `docker pull iamshimanto/llmswitch` (unqualified = `latest`) failed with "not found". The `latest` enable condition is now `main OR v*` (edge stays main-only, semver stays `v*`-only); README/RUN.md/USER_MANUAL.md keep their unqualified/`latest` references, which are now correct.
+
 A clean-room repro (fresh clone, clean env, README + RUN.md followed
 verbatim) found six first-run breakages; all six are fixed in code where a
 code fix existed, docs where it did not:
