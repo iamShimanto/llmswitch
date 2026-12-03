@@ -198,7 +198,7 @@ export default function Models() {
   const chipBtn = (active: boolean) =>
     `rounded-full border px-3 py-1 text-xs ${
       active
-        ? "border-amber-600/60 bg-amber-950/40 font-semibold text-amber-200"
+        ? "border-emerald-600/60 bg-emerald-950/40 font-semibold text-emerald-200"
         : "border-zinc-800 text-zinc-400 hover:text-white"
     }`;
 

@@ -28,27 +28,30 @@ export function initTheme(): Theme {
   return t;
 }
 
-/** Colour palette: "default" (zinc) or "bronze" (user-picked warm bronze/gold). */
+/**
+ * Colour palette: Obsidian Pro is the dashboard's only design system
+ * (Linear / Vercel style — dark #0A0A0B surfaces, emerald #10B981 accent).
+ * The old "bronze" / "default" (zinc) palettes were removed with the
+ * Obsidian rebuild; these helpers are kept as shims so existing callers
+ * keep working, and any legacy stored value migrates to obsidian.
+ */
 const PAL_KEY = "llmswitch_palette";
-export type Palette = "default" | "bronze";
+export type Palette = "obsidian";
 
 export function getPalette(): Palette {
-  try {
-    return localStorage.getItem(PAL_KEY) === "default" ? "default" : "bronze";
-  } catch {
-    return "bronze";
-  }
+  return "obsidian";
 }
 
-export function applyPalette(p: Palette): void {
+export function applyPalette(_p: Palette): void {
   try {
-    localStorage.setItem(PAL_KEY, p);
+    localStorage.setItem(PAL_KEY, "obsidian");
   } catch { /* ignore */ }
   if (typeof document !== "undefined") {
-    document.documentElement.classList.toggle("pal-bronze", p === "bronze");
+    // Drop the legacy bronze class if an older build left it behind.
+    document.documentElement.classList.remove("pal-bronze");
   }
   try {
-    window.dispatchEvent(new CustomEvent("llmswitch-palette", { detail: p }));
+    window.dispatchEvent(new CustomEvent("llmswitch-palette", { detail: "obsidian" }));
   } catch { /* ignore */ }
 }
 
@@ -57,4 +60,3 @@ export function initPalette(): Palette {
   applyPalette(p);
   return p;
 }
-

@@ -857,7 +857,7 @@ function ProviderDetail({
                     <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
                       <span className="truncate italic">{displayName(m)}</span>
                       {isCustom(m) ? (
-                        <span className="shrink-0 rounded bg-amber-900/60 px-1.5 py-px text-[10px] font-semibold text-amber-300">CUSTOM</span>
+                        <span className="shrink-0 rounded bg-emerald-900/60 px-1.5 py-px text-[10px] font-semibold text-emerald-300">CUSTOM</span>
                       ) : (
                         <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-px text-[10px] font-semibold text-zinc-400">BUILT-IN</span>
                       )}
@@ -878,7 +878,7 @@ function ProviderDetail({
                     {hidden ? "🙈" : "👁"}
                   </button>
                   {m === defaultModel && (
-                    <span className="shrink-0 rounded-full bg-amber-900/60 px-2 py-0.5 text-[11px] font-medium text-amber-300">Default</span>
+                    <span className="shrink-0 rounded-full bg-emerald-900/60 px-2 py-0.5 text-[11px] font-medium text-emerald-300">Default</span>
                   )}
                   {r?.state === "ok" && (
                     <span className="shrink-0 text-xs text-emerald-400">✓ works · {r.latencyMs} ms</span>
@@ -1596,7 +1596,7 @@ export default function Providers() {
   const chip = (active: boolean) =>
     `rounded-full border px-3 py-1 text-xs ${
       active
-        ? "border-amber-600/60 bg-amber-950/40 font-semibold text-amber-200"
+        ? "border-emerald-600/60 bg-emerald-950/40 font-semibold text-emerald-200"
         : "border-zinc-800 text-zinc-400 hover:text-white"
     }`;
 

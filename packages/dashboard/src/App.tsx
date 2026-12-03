@@ -395,7 +395,7 @@ function AppInner() {
         onClick={() => go(page.id)}
         className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition ${
           active
-            ? "bg-amber-500/10 font-medium text-amber-200 shadow-[inset_3px_0_0_0_#d97706]"
+            ? "nav-active font-medium"
             : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
         }`}
       >
@@ -416,7 +416,7 @@ function AppInner() {
       {/* mobile top bar */}
       <div className="sticky top-0 z-30 flex items-center justify-between border-b border-zinc-800 px-4 py-3 md:hidden">
         <div className="flex items-center gap-2 text-base font-bold">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-yellow-600 text-sm">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900 text-white dark:bg-white dark:text-black text-sm">
             ⚡
           </span>
           LLMSwitch{" "}
@@ -448,7 +448,7 @@ function AppInner() {
       >
         <div className="flex items-center justify-between px-4 py-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-yellow-600 text-lg shadow-lg shadow-amber-950/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-lg shadow-black/20 dark:bg-white dark:text-black text-lg">
               ⚡
             </span>
             <div className="text-lg font-bold leading-tight">
@@ -470,7 +470,7 @@ function AppInner() {
             value={navQuery}
             onChange={(e) => setNavQuery(e.target.value)}
             placeholder={t("nav.searchPages")}
-            className="mb-3 w-full rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-sm outline-none placeholder:text-zinc-600 focus:border-amber-700/60"
+            className="mb-3 w-full rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-sm outline-none placeholder:text-zinc-600 focus:border-emerald-500"
           />
           {navQuery.trim() ? (
             <div className="flex flex-col gap-0.5">

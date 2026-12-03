@@ -421,7 +421,7 @@ export const bn: Record<string, string> = {
   "settings.theme": "থিম",
   "settings.themeHint": "অবিলম্বে প্রযোজ্য, আপনার ব্রাউজারে সংরক্ষিত। ডার্ক ডিফল্ট।",
   "settings.palette": "রঙের প্যালেট",
-  "settings.paletteHint": "ব্রোঞ্জ (উষ্ণ সোনালি) ডিফল্ট। থিমের সাথে অবিলম্বে প্রযোজ্য।",
+  "settings.paletteHint": "Obsidian Pro — ড্যাশবোর্ডের ডিজাইন সিস্টেম, গাঢ় সারফেস আর emerald অ্যাকসেন্ট।",
   "settings.alertEvents": "অ্যালার্ট ইভেন্ট",
   "settings.errorSpikes": "প্রোভাইডার এরর-রেট বৃদ্ধি",
   "settings.budgetThresholds": "বাজেট সতর্কতা/ব্লক সীমা",

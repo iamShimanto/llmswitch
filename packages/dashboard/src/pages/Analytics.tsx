@@ -130,7 +130,7 @@ function Overview() {
                 onClick={() => setDays(r.id)}
                 className={`px-3 py-1.5 text-sm ${
                   days === r.id
-                    ? "bg-amber-600 font-medium text-white"
+                    ? "bg-emerald-600 font-medium text-white"
                     : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
                 }`}
               >

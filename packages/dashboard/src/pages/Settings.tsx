@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLang } from "../i18n";
 import { api, authApi, setSession, type ConfigPatch, type GatewayConfig } from "../api";
 import { Tabs } from "../components/Tabs";
-import { applyTheme, getTheme, applyPalette, getPalette, type Theme, type Palette } from "../theme";
+import { applyTheme, getTheme, type Theme } from "../theme";
 
 // Mirrors STRATEGY_NAMES in packages/core/src/router/strategies.ts
 const STRATEGIES = [
@@ -78,11 +78,9 @@ export default function Settings() {
   const [budgetAction, setBudgetAction] = useState<"warn" | "block">("warn");
   const [globalBudget, setGlobalBudget] = useState("");
   const [theme, setTheme] = useState<Theme>("dark");
-  const [palette, setPalette] = useState<Palette>("bronze");
 
   const load = () => {
     setTheme(getTheme());
-    setPalette(getPalette());
     api.getConfig()
       .then((c) => {
         setCfg(c);
@@ -133,10 +131,6 @@ export default function Settings() {
     applyTheme(t);
   };
 
-  const pickPalette = (p: Palette) => {
-    setPalette(p);
-    applyPalette(p);
-  };
 
   return (
     <div>
@@ -309,28 +303,13 @@ export default function Settings() {
           </div>
           <div className={row}>
             <h2 className="mb-2 font-semibold">{t("settings.palette")}</h2>
-            <div className="flex gap-2">
-              {([
-                { id: "bronze", label: "Bronze", dots: ["#171412", "#faf7f2", "#d6ad68"] },
-                { id: "default", label: "Default", dots: ["#09090b", "#fafafa", "#0284c7"] },
-              ] as { id: Palette; label: string; dots: string[] }[]).map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => pickPalette(p.id)}
-                  className={`flex items-center gap-2 rounded-lg border px-4 py-2 text-sm ${
-                    palette === p.id
-                      ? "border-sky-600 bg-sky-950 text-sky-200"
-                      : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
-                  }`}
-                >
-                  <span className="flex -space-x-1">
-                    {p.dots.map((c) => (
-                      <span key={c} className="h-3.5 w-3.5 rounded-full border border-zinc-600" style={{ backgroundColor: c }} />
-                    ))}
-                  </span>
-                  {p.label}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm">
+              <span className="flex -space-x-1">
+                {["#0a0a0b", "#111113", "#10b981"].map((c) => (
+                  <span key={c} className="h-3.5 w-3.5 rounded-full border border-zinc-600" style={{ backgroundColor: c }} />
+                ))}
+              </span>
+              Obsidian Pro
             </div>
             <p className={hint}>{t("settings.paletteHint")}</p>
           </div>

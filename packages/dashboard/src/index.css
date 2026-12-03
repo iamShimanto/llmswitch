@@ -1,68 +1,226 @@
 @import "tailwindcss";
 
+/* ============================================================================
+   LLMSwitch dashboard — "Obsidian Pro" design system (Linear / Vercel style)
+   Dark-first. Tokens are taken from the approved samples artifact
+   (concept 01 "Obsidian Pro"): page #0A0A0B, surface #111113, elevated
+   #18181B, borders #1F1F23 / #27272A, text #FAFAFA / #D4D4D8 / #A1A1AA /
+   #71717A, accent emerald #10B981 (status + CTA only), up #34D399,
+   down #F87171. Light mode uses the matching light Obsidian tokens
+   (page #FAFAFA, surface #FFFFFF, accent #059669 / #047857 for fills).
+
+   How it works: the dashboard is built on Tailwind zinc/sky/emerald
+   utilities, so this file REMAPS those utilities to Obsidian values
+   instead of touching 48 pages. One token change here restyles everything.
+   ========================================================================== */
+
 /* Class-based dark mode (default). The <html> element carries .dark unless
    the user picks light in Settings → Appearance. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 body {
-  @apply bg-zinc-950 text-zinc-100 antialiased;
+  @apply antialiased;
+  background-color: #0a0a0b;
+  color: #fafafa;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-/* Light theme: remap the zinc surfaces the dashboard is built on.
-   Scoped to html:not(.dark) so the dark default is untouched. */
-html:not(.dark) body {
-  background-color: #f4f4f5;
-  color: #18181b;
+/* Tight display headings, per Obsidian (letter-spacing -0.02em / -0.03em). */
+h1, h2 { letter-spacing: -0.02em; }
+h3, h4 { letter-spacing: -0.01em; }
+
+/* Selection + scrollbars in Obsidian tones. */
+::selection { background: rgba(16, 185, 129, 0.28); }
+* { scrollbar-width: thin; scrollbar-color: #27272a transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #27272a; border-radius: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Focus: emerald ring on form controls (existing focus:border-* classes,
+   which are more specific, still win where they exist). */
+input:focus, select:focus, textarea:focus { border-color: #10b981; }
+
+/* --- Obsidian primary button (white on dark, near-black on light) ---
+   Used by true CTAs (e.g. Combos create). Other fill buttons use the
+   remapped emerald fills below. */
+.btn-primary {
+  background-color: #ffffff;
+  color: #000000;
+  border: 1px solid #ffffff;
 }
-html:not(.dark) .bg-zinc-950 { background-color: #fafafa; }
-html:not(.dark) .bg-zinc-900 { background-color: #ffffff; }
-html:not(.dark) .bg-zinc-800 { background-color: #e4e4e7; }
+.btn-primary:hover { opacity: 0.9; }
+.btn-primary:disabled { opacity: 0.5; }
+html:not(.dark) .btn-primary {
+  background-color: #09090b;
+  color: #ffffff;
+  border-color: #09090b;
+}
+
+/* --- Obsidian active nav item (sidebar) ---
+   Dark: #18181B pill + white text + emerald inset bar.
+   Light: #E4E4E7 pill + near-black text + darker emerald bar. */
+.nav-active {
+  background-color: #18181b;
+  color: #fafafa;
+  box-shadow: inset 3px 0 0 0 #10b981;
+}
+html:not(.dark) .nav-active {
+  background-color: #e4e4e7;
+  color: #09090b;
+  box-shadow: inset 3px 0 0 0 #059669;
+}
+
+/* ==========================================================================
+   DARK MODE REMAPS (base — dark is the default)
+   ========================================================================== */
+
+/* Zinc surfaces → Obsidian */
+.bg-zinc-950 { background-color: #0a0a0b; }
+.bg-zinc-900 { background-color: #111113; }
+.bg-zinc-800 { background-color: #18181b; }
+.bg-zinc-700 { background-color: #27272a; }
+.bg-zinc-600 { background-color: #3f3f46; }
+.bg-zinc-500 { background-color: #52525b; }
+.bg-zinc-100 { background-color: #fafafa; }
+.bg-zinc-950\/50 { background-color: rgb(10 10 11 / 0.5); }
+.bg-zinc-900\/50 { background-color: rgb(17 17 19 / 0.5); }
+.bg-zinc-900\/80 { background-color: rgb(17 17 19 / 0.8); }
+.bg-zinc-800\/70 { background-color: rgb(24 24 27 / 0.7); }
+
+/* Zinc borders → Obsidian */
+.border-zinc-800 { border-color: #1f1f23; }
+.border-zinc-700 { border-color: #27272a; }
+.border-zinc-600 { border-color: #3f3f46; }
+.border-zinc-500 { border-color: #71717a; }
+.border-zinc-800\/60 { border-color: rgb(31 31 35 / 0.6); }
+.border-zinc-800\/70 { border-color: rgb(31 31 35 / 0.7); }
+.divide-zinc-800 > * + * { border-color: #1f1f23; }
+
+/* Zinc text → Obsidian */
+.text-zinc-100 { color: #fafafa; }
+.text-zinc-200 { color: #e4e4e7; }
+.text-zinc-300 { color: #d4d4d8; }
+.text-zinc-400 { color: #a1a1aa; }
+.text-zinc-500 { color: #71717a; }
+.text-zinc-600 { color: #52525b; }
+
+/* Placeholders match the muted text. */
+input::placeholder, textarea::placeholder { color: #52525b; }
+
+/* Accent fills — single emerald accent (sky → emerald).
+   -600 fills are buttons: #047857 so white text passes contrast (4.9:1).
+   -500 fills are dots/bars/small buttons: #10B981 with dark text. */
+.bg-sky-600, .bg-emerald-600 { background-color: #047857; color: #ffffff; }
+.bg-sky-500, .bg-emerald-500 { background-color: #10b981; color: #052e16; }
+.hover\:bg-sky-500:hover, .hover\:bg-emerald-500:hover { background-color: #059669; }
+.border-sky-600, .border-emerald-600 { border-color: #10b981; }
+.border-emerald-800 { border-color: #065f46; }
+
+/* Accent soft backgrounds + text (sky → emerald softs). */
+.bg-sky-900, .bg-emerald-900 { background-color: #052e22; }
+.bg-sky-950, .bg-emerald-950 { background-color: #022c22; }
+.bg-sky-900\/60, .bg-emerald-900\/60 { background-color: rgb(5 46 34 / 0.6); }
+.bg-sky-950\/20, .bg-emerald-950\/20 { background-color: rgb(2 44 34 / 0.2); }
+.bg-emerald-950\/30 { background-color: rgb(2 44 34 / 0.3); }
+.bg-emerald-950\/40 { background-color: rgb(2 44 34 / 0.4); }
+.border-sky-900\/60, .border-emerald-900\/60 { border-color: rgb(6 78 59 / 0.6); }
+.border-emerald-900 { border-color: #064e3b; }
+.text-sky-200 { color: #a7f3d0; }
+.text-sky-300, .text-sky-400 { color: #34d399; }
+
+/* ==========================================================================
+   LIGHT MODE — matching light Obsidian tokens
+   (page #FAFAFA, surface #FFFFFF, elevated #F4F4F5, borders #E4E4E7/#D4D4D8,
+   text #09090B / #3F3F46 / #52525B / #71717A, accent #059669)
+   Surface classes also set a dark text color here: in light mode those
+   surfaces are light, so any bare text-white inside them (e.g. selected
+   chips) stays readable. Child elements with their own text-* class keep
+   their own color (direct declarations beat inheritance).
+   ========================================================================== */
+html:not(.dark) body { background-color: #fafafa; color: #09090b; }
+html:not(.dark) * { scrollbar-color: #d4d4d8 transparent; }
+html:not(.dark) *::-webkit-scrollbar-thumb { background: #d4d4d8; }
+html:not(.dark) input::placeholder, html:not(.dark) textarea::placeholder { color: #71717a; }
+html:not(.dark) input:focus, html:not(.dark) select:focus, html:not(.dark) textarea:focus { border-color: #059669; }
+
+/* Light surfaces */
+html:not(.dark) .bg-zinc-950 { background-color: #fafafa; color: #09090b; }
+html:not(.dark) .bg-zinc-900 { background-color: #ffffff; color: #09090b; }
+html:not(.dark) .bg-zinc-800 { background-color: #f4f4f5; color: #09090b; }
+html:not(.dark) .bg-zinc-700 { background-color: #e4e4e7; color: #18181b; }
+html:not(.dark) .bg-zinc-600 { background-color: #d4d4d8; color: #18181b; }
+html:not(.dark) .bg-zinc-500 { background-color: #a1a1aa; color: #ffffff; }
+html:not(.dark) .bg-zinc-100 { background-color: #09090b; color: #fafafa; }
+html:not(.dark) .bg-zinc-950\/50 { background-color: rgb(250 250 250 / 0.5); }
+html:not(.dark) .bg-zinc-900\/50 { background-color: rgb(255 255 255 / 0.5); }
+html:not(.dark) .bg-zinc-900\/80 { background-color: rgb(255 255 255 / 0.8); }
+html:not(.dark) .bg-zinc-800\/70 { background-color: rgb(244 244 245 / 0.7); }
+
+/* Light borders */
 html:not(.dark) .border-zinc-800 { border-color: #e4e4e7; }
 html:not(.dark) .border-zinc-700 { border-color: #d4d4d8; }
+html:not(.dark) .border-zinc-600 { border-color: #d4d4d8; }
+html:not(.dark) .border-zinc-500 { border-color: #a1a1aa; }
+html:not(.dark) .border-zinc-800\/60 { border-color: rgb(228 228 231 / 0.6); }
+html:not(.dark) .border-zinc-800\/70 { border-color: rgb(228 228 231 / 0.7); }
+html:not(.dark) .divide-zinc-800 > * + * { border-color: #e4e4e7; }
+
+/* Light text */
 html:not(.dark) .text-zinc-100 { color: #18181b; }
 html:not(.dark) .text-zinc-200 { color: #27272a; }
 html:not(.dark) .text-zinc-300 { color: #3f3f46; }
 html:not(.dark) .text-zinc-400 { color: #52525b; }
 html:not(.dark) .text-zinc-500 { color: #71717a; }
 html:not(.dark) .text-zinc-600 { color: #52525b; }
-/* Light mode: the active nav item uses bg-zinc-800 + text-white, which washes
-   out on light surfaces — force readable text inside the nav. */
-html:not(.dark) nav .bg-zinc-800 { color: #18181b; }
-html:not(.dark) nav .hover\:text-white:hover { color: #18181b; }
+html:not(.dark) .text-zinc-900 { color: #fafafa; }
+/* hover:text-white on light surfaces would vanish — force dark text. */
+html:not(.dark) .hover\:text-white:hover { color: #09090b; }
 
-/* Bronze palette (user-picked): warm ivory light + espresso dark, bronze/gold accent.
-   Activated by the .pal-bronze class on <html> (see src/theme.ts). */
-/* --- Dark bronze --- */
-html.dark.pal-bronze body { background-color: #171412; color: #f5efe6; }
-html.dark.pal-bronze .bg-zinc-950 { background-color: #171412; }
-html.dark.pal-bronze .bg-zinc-900 { background-color: #26211c; }
-html.dark.pal-bronze .bg-zinc-800 { background-color: #3a332b; }
-html.dark.pal-bronze .border-zinc-800 { border-color: #3a332b; }
-html.dark.pal-bronze .border-zinc-700 { border-color: #4a4238; }
-html.dark.pal-bronze .hover\:border-zinc-600:hover { border-color: #d6ad68; }
-html.dark.pal-bronze .bg-sky-600, html.dark.pal-bronze .bg-sky-500,
-html.dark.pal-bronze .bg-emerald-600, html.dark.pal-bronze .bg-emerald-500 {
-  background-color: #d6ad68; color: #20180a;
-}
-html.dark.pal-bronze .bg-sky-900 { background-color: #3a2c17; }
-html.dark.pal-bronze .text-sky-300, html.dark.pal-bronze .text-sky-400 { color: #d6ad68; }
-html.dark.pal-bronze .bg-emerald-900 { background-color: #2e2415; }
-html.dark.pal-bronze .text-emerald-300, html.dark.pal-bronze .text-emerald-400 { color: #d6ad68; }
-html.dark.pal-bronze .text-amber-300, html.dark.pal-bronze .text-amber-400 { color: #e8c87a; }
-/* --- Light bronze --- */
-html:not(.dark).pal-bronze body { background-color: #faf7f2; color: #221c15; }
-html:not(.dark).pal-bronze .bg-zinc-950 { background-color: #faf7f2; }
-html:not(.dark).pal-bronze .bg-zinc-900 { background-color: #ffffff; }
-html:not(.dark).pal-bronze .bg-zinc-800 { background-color: #ece5d8; }
-html:not(.dark).pal-bronze .border-zinc-800 { border-color: #e3dac9; }
-html:not(.dark).pal-bronze .border-zinc-700 { border-color: #d6cbb6; }
-html:not(.dark).pal-bronze .hover\:border-zinc-600:hover { border-color: #b88a44; }
-html:not(.dark).pal-bronze .bg-sky-600, html:not(.dark).pal-bronze .bg-sky-500,
-html:not(.dark).pal-bronze .bg-emerald-600, html:not(.dark).pal-bronze .bg-emerald-500 {
-  background-color: #b88a44; color: #ffffff;
-}
-html:not(.dark).pal-bronze .bg-sky-900 { background-color: #f0e4cd; }
-html:not(.dark).pal-bronze .text-sky-300, html:not(.dark).pal-bronze .text-sky-400 { color: #b88a44; }
-html:not(.dark).pal-bronze .bg-emerald-900 { background-color: #f0e4cd; }
-html:not(.dark).pal-bronze .text-emerald-300, html:not(.dark).pal-bronze .text-emerald-400 { color: #96690f; }
+/* Light accent fills (white text still passes on #047857 / #059669). */
+html:not(.dark) .bg-sky-600, html:not(.dark) .bg-emerald-600 { background-color: #047857; color: #ffffff; }
+html:not(.dark) .bg-sky-500, html:not(.dark) .bg-emerald-500 { background-color: #059669; color: #ffffff; }
+html:not(.dark) .hover\:bg-sky-500:hover, html:not(.dark) .hover\:bg-emerald-500:hover { background-color: #047857; }
+html:not(.dark) .border-sky-600, html:not(.dark) .border-emerald-600 { border-color: #059669; }
+html:not(.dark) .border-emerald-800 { border-color: #a7f3d0; }
 
+/* Light accent softs — pale tints instead of dark ones. */
+html:not(.dark) .bg-sky-900, html:not(.dark) .bg-emerald-900 { background-color: #d1fae5; }
+html:not(.dark) .bg-sky-950, html:not(.dark) .bg-emerald-950 { background-color: #ecfdf5; }
+html:not(.dark) .bg-sky-900\/60, html:not(.dark) .bg-emerald-900\/60 { background-color: rgb(209 250 229 / 0.6); }
+html:not(.dark) .bg-sky-950\/20, html:not(.dark) .bg-emerald-950\/20 { background-color: rgb(236 253 245 / 0.2); }
+html:not(.dark) .bg-emerald-950\/30 { background-color: rgb(236 253 245 / 0.3); }
+html:not(.dark) .bg-emerald-950\/40 { background-color: rgb(236 253 245 / 0.4); }
+html:not(.dark) .border-sky-900\/60, html:not(.dark) .border-emerald-900\/60 { border-color: rgb(167 243 208 / 0.6); }
+html:not(.dark) .border-emerald-900 { border-color: #a7f3d0; }
+html:not(.dark) .text-sky-200 { color: #065f46; }
+html:not(.dark) .text-sky-300, html:not(.dark) .text-sky-400 { color: #059669; }
+
+/* Light semantic colors — darken the bright -300/-400 text so it reads
+   on white, and pale-ify the dark soft backgrounds. */
+html:not(.dark) .text-emerald-300 { color: #047857; }
+html:not(.dark) .text-emerald-200 { color: #065f46; }
+html:not(.dark) .text-emerald-400 { color: #059669; }
+html:not(.dark) .text-amber-300 { color: #92400e; }
+html:not(.dark) .text-amber-300\/90 { color: rgb(146 64 14 / 0.9); }
+html:not(.dark) .text-amber-200 { color: #78350f; }
+html:not(.dark) .text-amber-400 { color: #d97706; }
+html:not(.dark) .text-red-300 { color: #b91c1c; }
+html:not(.dark) .text-red-400 { color: #dc2626; }
+html:not(.dark) .text-red-400\/80 { color: rgb(220 38 38 / 0.8); }
+html:not(.dark) .text-blue-300 { color: #1d4ed8; }
+html:not(.dark) .text-violet-300 { color: #6d28d9; }
+html:not(.dark) .text-rose-400 { color: #e11d48; }
+html:not(.dark) .bg-amber-900, html:not(.dark) .bg-amber-900\/60 { background-color: #fef3c7; }
+html:not(.dark) .bg-amber-950, html:not(.dark) .bg-amber-950\/30, html:not(.dark) .bg-amber-950\/40, html:not(.dark) .bg-amber-950\/50 { background-color: #fffbeb; }
+html:not(.dark) .bg-red-900, html:not(.dark) .bg-red-900\/60 { background-color: #fee2e2; }
+html:not(.dark) .bg-red-950 { background-color: #fef2f2; }
+html:not(.dark) .bg-blue-900\/60 { background-color: #dbeafe; }
+html:not(.dark) .bg-violet-900\/60 { background-color: #ede9fe; }
+html:not(.dark) .bg-violet-950\/20 { background-color: #f5f3ff; }
+html:not(.dark) .bg-fuchsia-900\/60 { background-color: #fae8ff; }
+html:not(.dark) .border-amber-600\/60 { border-color: rgb(217 119 6 / 0.6); }
+html:not(.dark) .border-amber-800, html:not(.dark) .border-amber-800\/60 { border-color: #fde68a; }
+html:not(.dark) .border-amber-700\/60 { border-color: #fcd34d; }
+html:not(.dark) .border-red-800, html:not(.dark) .border-red-900 { border-color: #fecaca; }
+html:not(.dark) .border-sky-900\/60 { border-color: #a7f3d0; }
+html:not(.dark) .border-violet-900\/60 { border-color: #ddd6fe; }

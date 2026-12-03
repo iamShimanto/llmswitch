@@ -140,7 +140,7 @@ export default function Endpoint() {
             onClick={() => setTab(id)}
             className={`rounded-full border px-4 py-1.5 text-sm ${
               tab === id
-                ? "border-amber-600/60 bg-amber-950/40 font-semibold text-amber-200"
+                ? "border-emerald-600/60 bg-emerald-950/40 font-semibold text-emerald-200"
                 : "border-zinc-800 text-zinc-400 hover:text-white"
             }`}
           >
