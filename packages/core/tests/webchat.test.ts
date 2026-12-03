@@ -71,6 +71,19 @@ describe("hasWebChatCreds + registry", () => {
     writeCookieSession(env, "not-a-provider", "example.com");
     expect(hasWebChatCreds("not-a-provider", env)).toBe(false);
   });
+
+  it("empty, corrupt, or credential-less session files do not report connected", () => {
+    const env = tempEnv();
+    const dir = env.LLMSWITCH_SESSIONS_DIR!;
+    writeFileSync(join(dir, "duckduckgo.json"), JSON.stringify({ kind: "cookies", cookies: "  ", cookieDomain: "duck.ai" }));
+    expect(hasWebChatCreds("duckduckgo", env)).toBe(false);
+    writeFileSync(join(dir, "duckduckgo.json"), "{not json");
+    expect(hasWebChatCreds("duckduckgo", env)).toBe(false);
+    writeFileSync(join(dir, "duckduckgo.json"), JSON.stringify({ kind: "cookies" }));
+    expect(hasWebChatCreds("duckduckgo", env)).toBe(false);
+    writeFileSync(join(dir, "duckduckgo.json"), JSON.stringify({ kind: "cookies", accessToken: "ecto1:abc" }));
+    expect(hasWebChatCreds("duckduckgo", env)).toBe(true);
+  });
 });
 
 describe("executeWebChatChat", () => {
