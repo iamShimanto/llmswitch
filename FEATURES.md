@@ -750,3 +750,67 @@ the Test endpoint only — /v1/*, combos, playground and all real
 traffic keep their fallback behavior. 4 new router tests (pinned
 failure / pinned success / fallback unchanged without the flag /
 bare models not pinned).
+
+## 2026-12-03 — Fresh-clone fixes + user manual + Docker path
+
+A clean-room repro (fresh clone, clean env, README + RUN.md followed
+verbatim) found six first-run breakages; all six are fixed in code where a
+code fix existed, docs where it did not:
+
+- **F-01** — `npm run dev` crashed before the first request: the gateway
+  imports the web-session pack's *built* dist and the README never built it.
+  The root `dev` script now builds the pack first; README shows
+  `npm install && npm run build && npm run dev`.
+- **F-02** — Dashboard 404 via the documented dev command: `server.ts`
+  resolved the dashboard dir from `process.cwd()`, and `npm --workspace`
+  runs with cwd=`packages/core`. It now resolves from the core package
+  location (`packages/core/src/paths.ts`, `import.meta.url`) with the cwd
+  layout as fallback. Same fix in the CLI `doctor` check.
+- **F-03** — `.env` was silently ignored for source runs (no dotenv
+  anywhere; only docker-compose read it). `dotenv` is now a core
+  dependency, loaded at entry from the cwd then the checkout root; real
+  environment variables always win. Verified at runtime: a `GROQ_API_KEY`
+  in a repo-root `.env` connects Groq with no restart dance.
+- **F-04** — Split databases: the default data dir was cwd-relative, so a
+  `dev` start and a root start created two DBs with two different first-run
+  keys. The default is now `<repo-root>/data` whenever the gateway runs
+  from a checkout; explicit `DATA_DIR` and absolute paths (docker
+  `/app/data`) are unaffected. 8 new tests (`tests/paths.test.ts`).
+- **F-05** — `npx llmswitch` / `npm install -g llmswitch` never existed
+  (package not published — owner's npm account is the blocker, publish not
+  attempted). Removed from README + RUN.md; clone + build is canonical.
+- **F-06** — RUN.md said pnpm (not installed, not configured); the repo is
+  npm workspaces. All pnpm mentions are npm now.
+- Docs: provider count corrected to **256** (22 built-in + 234 catalog;
+  live `/api/catalog` shows 259 with local Ollama/LM Studio detected);
+  RUN.md docker image corrected to `iamshimanto/llmswitch` (was the
+  non-existent `llmswitch/llmswitch`); README docker run gains the
+  `-v llmswitch-data:/app/data` volume. The port-fallback claim was
+  verified true and kept.
+- **USER_MANUAL.md** (new, linked from the top of README.md): prerequisites
+  → install → first run (default dashboard password `llmswitch` + change
+  prompt) → dashboard tour → connecting providers (API key, Antigravity
+  OAuth paste flow, Gemini Web cookie import — all verified against the
+  dashboard code) → everyday tasks (VS Code/Cline/Cursor, combos,
+  playground compare) → updating → troubleshooting table → FAQ (free?
+  data location? password reset via
+  `sqlite3 data/llmswitch.db "DELETE FROM settings WHERE key =
+  'dashboard_pw_hash';"`) → Docker path. Windows notes included
+  (PowerShell, OneDrive file-lock warning, long paths).
+- **Docker (VPS-verified):** fresh clone on the Sydney VPS,
+  `docker compose -p llmswitch-fresh up -d --build` on host port 6101 with
+  a separate volume — dashboard 200, JS bundle 200, login with
+  `llmswitch`, live catalog 259, llm7 provider test `ok:true`, and data
+  surviving `down`/`up` (probe key intact, no second first-run key).
+  Two compose lessons recorded: an override file *merges* `ports:` lists,
+  so the fresh project also bound host 6000 and 6101 never listened — the
+  override now uses `ports: !override`; and the first `up --build` was
+  killed by a dropped SSH session mid-build, so long builds should run
+  detached. Live container/volume never touched; fresh project torn down
+  (`down -v`, images removed).
+- Core suite: **559/559** (baseline 551 + 8 new). Second fresh-clone pass
+  against fixed main: install → build → `npm run dev` → dashboard 200 +
+  bundle 200 → login → llm7 test `ok:true`.
+- Still needs the owner: npm publish (account blocked — do not attempt
+  without him); Windows-only issues (OneDrive lock, long paths) are
+  documented from his report, not reproduced on Linux.
