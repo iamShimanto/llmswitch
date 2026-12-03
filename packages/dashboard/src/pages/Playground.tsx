@@ -73,6 +73,9 @@ export default function Playground() {
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500">{r.model}</p>
+            {r.reasoningOnly && (
+              <p className="mt-2 text-xs italic text-amber-300">{t("playground.reasoningOnly")}</p>
+            )}
             <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-200">
               {r.ok ? r.text : r.error}
             </p>

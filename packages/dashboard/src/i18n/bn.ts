@@ -335,6 +335,7 @@ export const bn: Record<string, string> = {
   "orchestration.fanOutTo": "{n}টিতে পাঠান",
   "playground.compareModels": "{n}টি মডেল তুলনা করুন",
   "playground.selectProviders": "তুলনা করতে প্রোভাইডার বাছুন",
+  "playground.reasoningOnly": "শুধু রিজনিং — মডেল চূড়ান্ত উত্তর দেয়নি।",
   "settings.budgetPositive": "বৈশ্বিক বাজেট একটি ধনাত্মক সংখ্যা হতে হবে।",
   "settings.savedRestarts": "সংরক্ষিত ✓ — অবিলম্বে প্রযোজ্য, রিস্টার্টেও থাকবে।",
   "common.savedCheck": "সংরক্ষিত ✓",

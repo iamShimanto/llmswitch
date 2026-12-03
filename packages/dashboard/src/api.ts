@@ -707,6 +707,7 @@ export interface FanoutResult {
   text?: string;
   error?: string;
   latencyMs: number;
+  reasoningOnly?: boolean;
 }
 
 export interface InspectEntry {

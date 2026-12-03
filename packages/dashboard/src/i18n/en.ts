@@ -335,6 +335,7 @@ export const en: Record<string, string> = {
   "orchestration.fanOutTo": "Fan out to {n}",
   "playground.compareModels": "Compare {n} models",
   "playground.selectProviders": "Select providers to compare",
+  "playground.reasoningOnly": "Reasoning only — the model returned no final text.",
   "settings.budgetPositive": "Global budget must be a positive number.",
   "settings.savedRestarts": "Saved ✓ — applies immediately, survives restarts.",
   "common.savedCheck": "Saved ✓",

@@ -14,6 +14,32 @@ export interface FanoutResult {
   latencyMs: number;
   promptTokens?: number;
   completionTokens?: number;
+  /** True when the model returned no final text — `text` is a reasoning excerpt. */
+  reasoningOnly?: boolean;
+}
+
+/**
+ * Reasoning models (e.g. DeepSeek-style) return `message.content: null`
+ * with the thinking in `reasoning_content` / `reasoning`. Without a
+ * fallback the Playground and the inspector show an empty reply even
+ * though the call succeeded.
+ */
+export function reasoningText(msg: unknown): string {
+  if (!msg || typeof msg !== "object") return "";
+  const m = msg as Record<string, unknown>;
+  for (const k of ["reasoning_content", "reasoning"]) {
+    if (typeof m[k] === "string" && (m[k] as string).trim()) return m[k] as string;
+  }
+  return "";
+}
+
+/** Display text for a chat message: final content, else a reasoning excerpt. */
+export function displayText(msg: unknown): { text: string; reasoningOnly: boolean } {
+  const m = msg as { content?: unknown } | null;
+  const content = typeof m?.content === "string" ? m.content : "";
+  if (content) return { text: content, reasoningOnly: false };
+  const reasoning = reasoningText(msg);
+  return { text: reasoning ? `[reasoning] ${reasoning}` : "", reasoningOnly: reasoning !== "" };
 }
 
 /** The slice of the Router the fan-out needs (structural — testable). */
@@ -56,12 +82,14 @@ export async function fanout(
           latencyMs,
         };
       }
-      const text = result.response?.choices[0]?.message.content ?? "";
+      const msg = result.response?.choices[0]?.message;
+      const { text, reasoningOnly } = displayText(msg);
       return {
         providerId: p.id,
         model: p.defaultModel,
         ok: true,
         text,
+        reasoningOnly: reasoningOnly || undefined,
         latencyMs,
         promptTokens: result.response?.usage.prompt_tokens,
         completionTokens: result.response?.usage.completion_tokens,

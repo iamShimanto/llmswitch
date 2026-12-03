@@ -16,7 +16,7 @@ import { replayEntry } from "../inspect/index.js";
 import { truncateMessages } from "../inspect/index.js";
 import { redactEnabled, redactPii } from "../privacy/redact.js";
 import { randomUUID } from "node:crypto";
-import { fanout } from "../playground/index.js";
+import { fanout, displayText } from "../playground/index.js";
 import {
   mintMuseApiKey,
   pollMuseDeviceToken,
@@ -356,7 +356,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         completionTokens: r.usage.completion_tokens,
         costUsd: cost,
         request: truncateMessages(body.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
-        responsePreview: (effPiiRedact() ? redactPii(r.choices[0]?.message.content ?? "").text : (r.choices[0]?.message.content ?? "")).slice(0, 500),
+        responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
         fullBody: body,
       });
       res.json({ ...r, provider: result.providerId, cached: result.cached === true || undefined });

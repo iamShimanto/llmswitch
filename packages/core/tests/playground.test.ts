@@ -51,6 +51,23 @@ describe("fanout", () => {
     expect(results[0]!.promptTokens).toBe(2);
   });
 
+  it("surfaces a reasoning excerpt when the model returns no final text", async () => {
+    const reasoning = new Response(
+      JSON.stringify({
+        id: "x", model: "m",
+        choices: [{ index: 0, message: { role: "assistant", content: null, reasoning_content: "thinking hard" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+    const fetchFn = (async () => reasoning) as typeof fetch;
+    const results = await fanout([prov("a")], body, stubRouter(fetchFn, [prov("a")]) as never);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.ok).toBe(true);
+    expect(results[0]!.text).toContain("thinking hard");
+    expect(results[0]!.reasoningOnly).toBe(true);
+  });
+
   it("one failure doesn't fail the batch", async () => {
     const fetchFn = (async (url: string) => {
       if (url.includes("example.com")) return new Response("boom", { status: 500 });
