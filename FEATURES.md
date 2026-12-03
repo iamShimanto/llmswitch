@@ -1,5 +1,13 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-04: **README rewritten as a user-friendly front door.**
+> One-line pitch + who-it's-for, prerequisites up front, Docker-first
+> 2-minute start, copy-paste first request (curl + Python), tools table
+> (Cline/Cursor/Continue/any OpenAI client), 3-step provider setup, compact
+> feature table, honest caveats, and a troubleshooting top-3 linked to the
+> User Manual. 176 lines (was 99); all links and anchors verified, rendered
+> with `marked` before merging. The detailed manual stays in USER_MANUAL.md.
+
 > UPDATE 2026-10-20 (night): **OmniRoute-style router combos shipped.**
 > A combo is now a named virtual model (dashboard → Combos): an ordered
 > target list (provider:model refs, bare models, "auto", or other
