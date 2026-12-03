@@ -1,5 +1,21 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-04: **Obsidian Pro dashboard theme (owner-picked premium direction).**
+> All 48 dashboard pages + Login restyled to the Obsidian Pro tokens from the
+> premium UI samples (concept 01, Linear/Vercel style): near-black dark
+> surfaces `#0A0A0B`/`#111113`/`#18181B`, hairline borders `#1F1F23`/`#27272A`,
+> zinc text ramp, emerald `#10B981` accent (status + CTAs only), white primary
+> buttons with black text, 12px cards / 8px buttons, tight letter-spacing
+> headings; matching light mode (`#FAFAFA` page, `#FFFFFF` surface, emerald
+> `#059669`). Implemented centrally in `theme.ts` (single `obsidian` palette;
+> bronze removed) + `index.css` (Tailwind zinc/sky/emerald remap) — one token
+> change restyles everything; zero behaviour change. Settings → Appearance
+> shows a static "Obsidian Pro" display instead of the palette picker. Amber
+> kept only for warning semantics (default-password prompt, quota/error bars).
+> Verified headless: 12 screenshots (Home/Providers/Playground/Keys/Settings
+> + Login, dark + light) under `~/workspace/llmswitch-premium-verify/`,
+> zero console errors, button contrast 4.9:1 (white on `#047857`).
+
 > UPDATE 2026-12-04: **README rewritten as a user-friendly front door.**
 > One-line pitch + who-it's-for, prerequisites up front, Docker-first
 > 2-minute start, copy-paste first request (curl + Python), tools table

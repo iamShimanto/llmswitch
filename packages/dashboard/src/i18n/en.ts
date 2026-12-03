@@ -421,7 +421,7 @@ export const en: Record<string, string> = {
   "settings.theme": "Theme",
   "settings.themeHint": "Applies instantly, saved in your browser. Dark is the default.",
   "settings.palette": "Colour palette",
-  "settings.paletteHint": "Bronze (warm gold) is the default. Applies instantly with your theme.",
+  "settings.paletteHint": "Obsidian Pro is the dashboard design system — dark surfaces with an emerald accent.",
   "settings.alertEvents": "Alert events",
   "settings.errorSpikes": "Provider error-rate spikes",
   "settings.budgetThresholds": "Budget warn/block thresholds",

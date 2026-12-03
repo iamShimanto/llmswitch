@@ -219,7 +219,7 @@ function Wizard({
                   onClick={() => setStage(i)}
                   className={`rounded-xl border p-3 text-left ${
                     state === "current"
-                      ? "border-amber-600/60 bg-amber-950/30"
+                      ? "border-emerald-600/60 bg-emerald-950/30"
                       : "border-zinc-800 bg-zinc-900"
                   } disabled:opacity-50`}
                 >
@@ -263,7 +263,7 @@ function Wizard({
             <div>
               <div className="mb-3 flex items-center justify-between">
                 <h3 className="font-semibold">Build a Combo</h3>
-                <span className="text-xs text-amber-400">Browse catalog above for auto/* templates</span>
+                <span className="text-xs text-emerald-400">Browse catalog above for auto/* templates</span>
               </div>
               <p className="mb-3 text-xs text-zinc-500">
                 Build each step in order: provider, model, then account. The same provider
@@ -275,7 +275,7 @@ function Wizard({
                   onClick={() => setSearchMode("steps")}
                   className={`rounded-lg border px-3 py-2 text-sm font-medium ${
                     searchMode === "steps"
-                      ? "border-amber-600/60 bg-amber-950/30 text-amber-200"
+                      ? "border-emerald-600/60 bg-emerald-950/30 text-emerald-200"
                       : "border-zinc-800 hover:bg-zinc-800"
                   }`}
                 >
@@ -285,7 +285,7 @@ function Wizard({
                   onClick={() => setSearchMode("global")}
                   className={`rounded-lg border px-3 py-2 text-sm font-medium ${
                     searchMode === "global"
-                      ? "border-amber-600/60 bg-amber-950/30 text-amber-200"
+                      ? "border-emerald-600/60 bg-emerald-950/30 text-emerald-200"
                       : "border-zinc-800 hover:bg-zinc-800"
                   }`}
                 >
@@ -391,7 +391,7 @@ function Wizard({
                             key={`${h.pid}:${h.model}`}
                             onClick={() => setDraft({ providerId: h.pid, model: h.model, accountId: "" })}
                             className={`flex w-full items-center justify-between gap-2 border-b border-zinc-800/60 px-3 py-2 text-left last:border-0 ${
-                              active ? "bg-amber-950/40" : "hover:bg-zinc-800"
+                              active ? "bg-emerald-950/40" : "hover:bg-zinc-800"
                             }`}
                           >
                             <span className="min-w-0">
@@ -402,7 +402,7 @@ function Wizard({
                                 <span className="text-[10px] text-zinc-500">not connected</span>
                               )}
                             </span>
-                            {active && <span className="shrink-0 text-amber-300">✓</span>}
+                            {active && <span className="shrink-0 text-emerald-300">✓</span>}
                           </button>
                         );
                       });
@@ -503,7 +503,7 @@ function Wizard({
                     onClick={() => set({ strategy: s.id })}
                     className={`rounded-xl border p-3 text-left text-sm font-medium ${
                       w.strategy === s.id
-                        ? "border-amber-600/60 bg-amber-950/30 text-amber-200"
+                        ? "border-emerald-600/60 bg-emerald-950/30 text-emerald-200"
                         : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800"
                     }`}
                   >
@@ -737,7 +737,7 @@ export default function Combos() {
         <h1 className="text-2xl font-bold">Combos</h1>
         <button
           onClick={() => setWizard({ open: true, editing: null })}
-          className="rounded-lg bg-gradient-to-r from-amber-600 to-yellow-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+          className="btn-primary rounded-lg px-4 py-2 text-sm font-semibold"
         >
           + Create Combo
         </button>
@@ -757,7 +757,7 @@ export default function Combos() {
         >
           <span className="font-semibold">
             ✨ Auto-routing catalog{" "}
-            <span className="ml-1 rounded-full bg-amber-900/60 px-2 py-0.5 text-[11px] text-amber-300">
+            <span className="ml-1 rounded-full bg-emerald-900/60 px-2 py-0.5 text-[11px] text-emerald-300">
               {templates.length} templates
             </span>
           </span>
