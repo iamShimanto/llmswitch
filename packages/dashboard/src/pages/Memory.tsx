@@ -7,6 +7,7 @@ interface CacheStats {
   hits: number;
   misses: number;
   hitRate: number;
+  maxEntries?: number;
 }
 
 export default function Memory() {
@@ -68,7 +69,7 @@ export default function Memory() {
             !error && <p className="text-sm text-zinc-500">{t("common.loading")}</p>
           )}
           <p className="mt-3 text-xs text-zinc-500">
-            SHA-256 of normalized prompt, 1h TTL, max 1000 entries. Served before routing.
+            SHA-256 of normalized prompt, 1h TTL, max {(stats.maxEntries ?? 2000).toLocaleString()} entries. Served before routing.
           </p>
         </div>
 
