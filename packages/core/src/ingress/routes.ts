@@ -3370,6 +3370,46 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   // report which one the combo would resolve to (first healthy target).
   async function testComboTargets(name: string, message: string) {
     const def = store.getCombo(name);
+    // Pipeline combos have steps, not targets: Test runs the pipeline
+    // end-to-end (same execution as /v1/combos/:name/run) and reports
+    // each step like a router target result.
+    if (def && def.kind === "pipeline" && def.steps && def.steps.length > 0) {
+      const started = Date.now();
+      try {
+        const combo: Combo = { name: def.name, description: def.description, steps: def.steps, createdAt: def.createdAt };
+        const r = await runCombo(combo, message, router);
+        const last = r.steps[r.steps.length - 1];
+        return {
+          ok: true,
+          combo: name,
+          kind: "pipeline",
+          resolvedBy: { steps: r.steps.length, provider: last?.providerId, model: last?.model },
+          results: r.steps.map((s) => ({
+            target: s.model,
+            step: s.step,
+            ok: true,
+            provider: s.providerId,
+            model: s.model,
+            latencyMs: s.latencyMs,
+            text: (s.output ?? "").slice(0, 120),
+          })),
+          provider: last?.providerId,
+          model: last?.model,
+          latencyMs: Date.now() - started,
+          text: (last?.output ?? "").slice(0, 120),
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          combo: name,
+          kind: "pipeline",
+          resolvedBy: null,
+          results: [{ target: def.steps[0]?.model ?? name, ok: false, latencyMs: Date.now() - started, error: (e as Error).message.slice(0, 200) }],
+          latencyMs: Date.now() - started,
+          text: "",
+        };
+      }
+    }
     let targets: Array<{ model: string; accountId?: string | null }> | null = null;
     if (def && (def.kind === "router" || def.targets)) {
       targets = def.targets ?? [];
