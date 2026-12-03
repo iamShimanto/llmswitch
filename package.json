@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "build": "npm run build --workspace @llmswitch/web-session --if-present && npm run build --workspaces --if-present",
-    "dev": "npm --workspace @llmswitch/core run dev",
+    "dev": "npm run build --workspace @llmswitch/web-session --if-present && npm --workspace @llmswitch/core run dev",
     "test": "npm --workspace @llmswitch/core run test",
     "typecheck": "npm run build --workspace @llmswitch/web-session --if-present && npm run typecheck --workspaces --if-present"
   },

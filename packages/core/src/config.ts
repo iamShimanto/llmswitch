@@ -1,10 +1,15 @@
 import { z } from "zod";
+import { defaultDataDir } from "./paths.js";
 import { STRATEGY_NAMES } from "./router/strategies.js";
 
 /** Gateway configuration. Env vars win; everything has a sane default. */
 const ConfigSchema = z.object({
   port: z.coerce.number().int().min(1).max(65535).default(6000),
-  dataDir: z.string().default("./data"),
+  // Default data dir is resolved against the checkout root (see paths.ts):
+  // starting from packages/core or the repo root must use the SAME
+  // ./data/llmswitch.db instead of creating one DB per cwd (F-04).
+  // An explicit DATA_DIR (env or .env) is used exactly as given.
+  dataDir: z.string().default(defaultDataDir(import.meta.url)),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
   strategy: z.enum(STRATEGY_NAMES).default("priority"),
 });
