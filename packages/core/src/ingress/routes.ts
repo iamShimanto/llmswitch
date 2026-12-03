@@ -2571,7 +2571,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         });
         return;
       }
-      const text = result.response?.choices?.[0]?.message?.content ?? "";
+      const text = displayText(result.response?.choices?.[0]?.message).text;
       inspector.record({
         keyId: null,
         provider: p.id,

@@ -30,7 +30,7 @@ describe("audit media + pipeline-combo test", () => {
     delete process.env.ADMIN_KEY;
   });
 
-  async function boot(models: string[]) {
+  async function boot(models: string[], message: Record<string, unknown> = { role: "assistant", content: "AUDIT-OK" }) {
     upstream = createHttpServer((req, res) => {
       let raw = "";
       req.on("data", (c) => (raw += c));
@@ -40,7 +40,7 @@ describe("audit media + pipeline-combo test", () => {
           JSON.stringify({
             id: "audit-stub",
             model: "stub-1",
-            choices: [{ index: 0, message: { role: "assistant", content: "AUDIT-OK" }, finish_reason: "stop" }],
+            choices: [{ index: 0, message, finish_reason: "stop" }],
             usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
             data: [{ b64_json: "aGVsbG8=" }],
           }),
@@ -190,5 +190,14 @@ describe("audit media + pipeline-combo test", () => {
     const body = (await test.json()) as { ok: boolean; results: Array<{ ok: boolean }> };
     expect(body.ok).toBe(true);
     expect(body.results.length).toBeGreaterThan(0);
+  });
+
+  it("B7: provider Test surfaces a reasoning excerpt when content is null", async () => {
+    const { base, admin } = await boot(["smoke-1"], { role: "assistant", content: null, reasoning_content: "thought it through" });
+    const test = await fetch(`${base}/api/providers/stub/test`, { method: "POST", headers: admin, body: JSON.stringify({}) });
+    expect(test.status).toBe(200);
+    const body = (await test.json()) as { ok: boolean; text: string };
+    expect(body.ok).toBe(true);
+    expect(body.text).toContain("thought it through");
   });
 });
