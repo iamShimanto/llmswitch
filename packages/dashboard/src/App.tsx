@@ -90,7 +90,7 @@ const SECTIONS: Section[] = [
       { id: "translators", labelKey: "nav.translators" },
       { id: "discovery", labelKey: "nav.discovery" },
       { id: "freetiers", labelKey: "nav.freeTiers" },
-      { id: "explain", labelKey: "nav.routing" },
+      { id: "explain", labelKey: "nav.explain" },
     ],
   },
   {

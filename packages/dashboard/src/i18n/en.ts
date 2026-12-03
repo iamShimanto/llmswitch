@@ -219,6 +219,7 @@ export const en: Record<string, string> = {
   "nav.chaos": "Chaos",
   "nav.combos": "Combos",
   "nav.routing": "Routing",
+  "nav.explain": "Explain",
   "nav.compression": "Compression",
   "nav.context": "Context",
   "nav.conversations": "Conversations",

@@ -219,6 +219,7 @@ export const bn: Record<string, string> = {
   "nav.chaos": "ক্যাওস",
   "nav.combos": "কম্বো",
   "nav.routing": "রাউটিং",
+  "nav.explain": "ব্যাখ্যা",
   "nav.compression": "কম্প্রেশন",
   "nav.context": "কনটেক্সট",
   "nav.conversations": "কনভারসেশন",
