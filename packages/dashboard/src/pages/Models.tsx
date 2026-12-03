@@ -282,7 +282,7 @@ export default function Models() {
         {t("nav.models")}{" "}
         <span className="text-base font-normal text-zinc-500">
           {modelCount.toLocaleString()} models · {totalModelRoutes.toLocaleString()} routes ·{" "}
-          {combos.length + autos.length} combos
+          {combos.length} combos · {autos.length} auto
         </span>
       </h1>
       <p className="mb-4 text-xs text-zinc-500">
