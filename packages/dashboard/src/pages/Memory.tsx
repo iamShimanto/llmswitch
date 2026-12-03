@@ -55,7 +55,7 @@ export default function Memory() {
             <>
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div><p className="text-zinc-500">{t("common.entries")}</p><p className="text-xl font-bold">{stats.entries}</p></div>
-                <div><p className="text-zinc-500">{t("common.hitRate")}</p><p className="text-xl font-bold">{(stats.hitRate * 100).toFixed(1)}%</p></div>
+                <div><p className="text-zinc-500">{t("common.hitRate")}</p><p className="text-xl font-bold">{stats.hitRate.toFixed(1)}%</p></div>
                 <div><p className="text-zinc-500">{t("common.hits")}</p><p className="text-lg">{stats.hits}</p></div>
                 <div><p className="text-zinc-500">{t("common.misses")}</p><p className="text-lg">{stats.misses}</p></div>
               </div>
