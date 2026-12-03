@@ -99,6 +99,12 @@ const KIND_HINT: Record<Kind, string> = {
   video: "Text prompt → generated video (provider support required).",
 };
 
+const KIND_NO_MODELS: Record<Kind, string> = {
+  image: "No image models connected — connect a provider with an image model (e.g. flux, dall-e-3).",
+  audio: "No audio models connected — connect a provider with a TTS model (e.g. tts-1).",
+  video: "No video models connected — connect a provider with a video model (e.g. veo, sora, kling).",
+};
+
 /** Multipart POST (image edits) — same result contract as postV1. */
 async function postForm(
   path: string,
@@ -343,6 +349,11 @@ export default function Media() {
               </option>
             ))}
           </select>
+          {modelsLoaded && tabModels.length === 0 && (
+            <span className="mt-2 block rounded-lg border border-amber-900 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
+              {KIND_NO_MODELS[tab]}
+            </span>
+          )}
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-zinc-400">{tab === "audio" ? "Input text" : "Prompt"}</span>
@@ -376,7 +387,7 @@ export default function Media() {
         <div className="mt-3">
           <button
             onClick={run}
-            disabled={busy}
+            disabled={busy || (modelsLoaded && tabModels.length === 0)}
             className="rounded-lg bg-sky-600 px-4 py-1.5 text-sm font-medium capitalize hover:bg-sky-500 disabled:opacity-50"
           >
             {busy ? t("common.working") : tab === "image" && editMode ? "Edit Image" : t("media.generateTab", { tab })}
