@@ -8,6 +8,9 @@ const ConfigSchema = z.object({
   // Default data dir is resolved against the checkout root (see paths.ts):
   // starting from packages/core or the repo root must use the SAME
   // ./data/llmswitch.db instead of creating one DB per cwd (F-04).
+  // Outside a checkout (global npm install) the default is
+  // ~/.llmswitch/data, never a cwd-relative ./data (EPERM when the cwd
+  // is not writable, e.g. Git Bash `/` = C:\Program Files\Git).
   // An explicit DATA_DIR (env or .env) is used exactly as given.
   dataDir: z.string().default(defaultDataDir(import.meta.url)),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),

@@ -8,6 +8,7 @@ import { compressText, isCompressionMode } from "../compression/index.js";
 import { getPrice, costUsd } from "../billing/prices.js";
 import { PromptCache } from "../cache/index.js";
 import { fetchPageText } from "../search/index.js";
+import { getCoreVersion } from "../version.js";
 import { randomBytes } from "node:crypto";
 
 /**
@@ -250,7 +251,7 @@ export class McpServer {
         return {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "llmswitch", version: "0.1.0" },
+          serverInfo: { name: "llmswitch", version: getCoreVersion() },
         };
       case "notifications/initialized":
         return null; // notification, no response
