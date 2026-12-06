@@ -1,5 +1,13 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-06: **First npm publish — v0.1.1 live.** All three packages
+> are on the registry: `@llmswitch/web-session`, `@llmswitch/core`, and
+> `@llmswitch/cli` (`npm install -g @llmswitch/cli`, command stays
+> `llmswitch`). v0.1.0 published first but its tarballs shipped no `dist/`
+> (`.gitignore` excluded it), so the installed CLI crashed; v0.1.1 adds the
+> `files` field and is the first working release. The CLI name is scoped
+> because npm blocks unscoped `llmswitch` (too similar to `llm-switch`).
+>
 > UPDATE 2026-12-04: **Dashboard audit #2 — all 24 findings closed.** Every
 > item from the 2026-12-04 full-dashboard audit (5 broken, 9 degraded,
 > 4 cosmetic, 6 untested, + 2 open observations) is fixed, verified upstream,
