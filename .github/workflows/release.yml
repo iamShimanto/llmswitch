@@ -26,7 +26,7 @@ jobs:
         run: |
           npm publish --workspace @llmswitch/web-session --access public --provenance || echo "web-session already published at this version"
           npm publish --workspace @llmswitch/core --access public --provenance || echo "core already published at this version"
-          npm publish --workspace llmswitch --access public --provenance
+          npm publish --workspace @llmswitch/cli --access public --provenance
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:

@@ -35,8 +35,8 @@ git --version
 
 ## 2. Install (from source — the way to run it)
 
-There is no `npx llmswitch` and no `npm install -g llmswitch` yet: the
-package has not been published to npm. Clone + build is the canonical path.
+Install from npm: `npm install -g @llmswitch/cli`, or run it directly with
+`npx @llmswitch/cli`. Clone + build is also available.
 
 ```bash
 git clone https://github.com/iamShimanto/llmswitch.git
@@ -324,7 +324,7 @@ lives in `data/llmswitch.db`, which `git pull` never touches — but copy the
 | Dashboard is blank / `Cannot GET /` but the API answers | The gateway was started before the dashboard was built, or from a directory where the dashboard build cannot be found. | Run `npm run build` (it builds the dashboard), then restart. If it still 404s, check `packages/dashboard/dist/index.html` exists. |
 | Provider shows "not connected" after adding its key to `.env` | `.env` was not read (old versions ignored it) or the gateway was not restarted after editing it. | Restart the gateway after editing `.env`. Check the key is on its own line as `GROQ_API_KEY=…` with no quotes issues, and that the file is at the repo root (or the directory you start from). |
 | Two different gateway keys / two dashboards depending on how you start | You are running an old version: the database directory used to be relative to the current directory, so starting from `packages/core` and from the repo root made two databases. | Update to a version with the fix (2026-12-03 or later), delete the stray `packages/core/data/` folder, and keep only the repo-root `data/`. |
-| `npx llmswitch` → 404 / `npm install -g llmswitch` → 404 | The package has never been published to npm. | Use clone + build (§2). There is nothing to install from npm yet. |
+| `npx llmswitch` → 404 | The unscoped `llmswitch` name belongs to a different package. | Use `npx @llmswitch/cli` (or `npm install -g @llmswitch/cli`). |
 | `pnpm: command not found` | Old docs said pnpm; the repo is npm workspaces. | Use `npm install` / `npm run build` / `npm run dev`. |
 | Port 6000 already in use | Another gateway (or another app) holds the port. | The gateway automatically takes the next free port (6001, 6002…) and prints it — just open that port. Or stop the other instance. |
 | Dashboard never loads in desktop Chrome — blank page, `ERR_UNSAFE_PORT` (but `curl http://localhost:6000/api/health` answers) | Port 6000 is on Chromium's unsafe-ports list, so Chrome refuses to connect at all. API clients are unaffected. | Start Chrome with `--explicitly-allowed-ports=6000`, or run the gateway on another port (`PORT=8080 npm run dev` / `PORT=8080` in Docker `-e`). The default port stays 6000 on purpose; the startup log prints this warning. |

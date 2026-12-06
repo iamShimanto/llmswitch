@@ -149,7 +149,7 @@ connect from the same Providers page — see
 
 ## Know before you run it
 
-- **Not on npm (yet).** There is no `npx llmswitch` or global install — the package has not been published. Clone + build is the way to run it.
+- **On npm.** Install the CLI with `npm install -g @llmswitch/cli`, or run it directly with `npx @llmswitch/cli`. Clone + build also works.
 - **DuckDuckGo web** answers HTTP 418 anti-bot challenges from many datacenter IPs; it works best from a residential connection.
 - **OAuth providers (Antigravity, Claude, Codex)** use unofficial flows ported from their CLIs — they can break or be revoked, and may violate the provider's ToS.
 - **Keyless tiers are shared and rate-limited.** For steady use, add a (usually free) provider key.
@@ -167,7 +167,7 @@ connect from the same Providers page — see
 
 1. **`npm run dev` crashes with `ERR_MODULE_NOT_FOUND`** — run `npm run build` once first.
 2. **Dashboard blank / `Cannot GET /`** — the dashboard wasn't built; run `npm run build`, then restart.
-3. **`npx llmswitch` → 404** — expected: the package isn't on npm yet; use clone + build.
+3. **`npx llmswitch` → 404** — the unscoped `llmswitch` name belongs to a different package. Use `npx @llmswitch/cli` instead.
 4. **Dashboard blank in desktop Chrome even though `curl` works (`ERR_UNSAFE_PORT`)** — port 6000 is on Chromium's unsafe-ports list. Start Chrome with `--explicitly-allowed-ports=6000`, or run the gateway on another port: `PORT=8080 npm run dev`. The default port stays 6000; API clients (curl, Cursor, Continue) are unaffected.
 
 Full table: [User Manual §8](USER_MANUAL.md#8-troubleshooting).
