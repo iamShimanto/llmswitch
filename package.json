@@ -5,7 +5,11 @@
   },
   "license": "MIT",
   "name": "llmswitch",
-  "private": true,
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iamShimanto/llmswitch"
+  },
   "scripts": {
     "build": "npm run build --workspace @llmswitch/web-session --if-present && npm run build --workspaces --if-present",
     "dev": "npm run build --workspace @llmswitch/web-session --if-present && npm --workspace @llmswitch/core run dev",
