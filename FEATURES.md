@@ -1,5 +1,14 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-06: **v0.1.2 live — global-install data-dir fix.** A global
+> install no longer defaults its SQLite dir to `./data` (which died with
+> EPERM when run from a non-writable cwd, e.g. Git Bash `/` =
+> `C:\Program Files\Git`); outside a checkout it now uses
+> `~/.llmswitch/data`, while `<repo-root>/data` and an explicit `DATA_DIR`
+> are unchanged. The startup log and MCP `serverInfo` also read the version
+> from `package.json` at runtime instead of hardcoding it (the log still
+> said v0.1.0 after the v0.1.1 publish).
+>
 > UPDATE 2026-12-06: **First npm publish — v0.1.1 live.** All three packages
 > are on the registry: `@llmswitch/web-session`, `@llmswitch/core`, and
 > `@llmswitch/cli` (`npm install -g @llmswitch/cli`, command stays
