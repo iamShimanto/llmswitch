@@ -17,7 +17,7 @@ npm run dev
 ```
 
 `npm run dev` builds the web-session pack first, then starts the gateway on
-port 6000. Do not skip `npm run build` — the gateway imports the pack's
+port 8080. Do not skip `npm run build` — the gateway imports the pack's
 built output, and starting without it crashes on first load.
 
 > Install from npm: `npm install -g @llmswitch/cli`, or run it with
@@ -27,7 +27,7 @@ built output, and starting without it crashes on first load.
 
 ```bash
 docker run -d --name llmswitch --restart unless-stopped \
-  -p 127.0.0.1:6000:6000 \
+  -p 127.0.0.1:8080:8080 \
   -v llmswitch-data:/app/data \
   iamshimanto/llmswitch:latest
 ```
@@ -49,7 +49,7 @@ some web-session providers.
 
 ## First run (sob method e same)
 
-1. Dashboard kholo: **http://localhost:6000**
+1. Dashboard kholo: **http://localhost:8080**
 2. First visit e dashboard password diye login koro — default password
    **`llmswitch`** (change it in the dashboard right away; it will prompt
    you). First-run gateway API key console e print hoy (ekbar-i dekhay).
@@ -61,7 +61,7 @@ some web-session providers.
 5. Tomar coding tool e boshao:
 
 ```txt
-Base URL: http://localhost:6000/v1
+Base URL: http://localhost:8080/v1
 API Key:  [dashboard → API Endpoint / API Keys theke copy]
 Model:    auto
 ```
@@ -80,14 +80,14 @@ Model:    auto
 ## Verify
 
 ```bash
-curl http://localhost:6000/v1/models -H "Authorization: Bearer <tomar-key>"
+curl http://localhost:8080/v1/models -H "Authorization: Bearer <tomar-key>"
 ```
 
 Connected model list dekhalei done 🎉 — ekhon tool theke request pathao, LLMSwitch auto route + fallback korbe.
 
 ## Notes
 
-- Port default **`6000`** (mone rakha easy). Busy thakle auto next free port nebe (6001, 6002…) ar console e print korbe — Vite er moto behavior.
+- Port default **`8080`** (mone rakha easy). Busy thakle auto next free port nebe (8081, 8082…) ar console e print korbe — Vite er moto behavior.
 - Pin korte chaile: `PORT=4001 npm run dev` (source) or `PORT=4001 llmswitch`
 - Data backup = `data/` folder copy korlei hoy
 - Dashboard + API ekoi port e (OmniRoute er moto alada port na)

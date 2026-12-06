@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, isChromiumUnsafePort } from "../src/config.js";
 import { defaultDataDir, findRepoRoot, resolveDashboardDir } from "../src/paths.js";
 
 /**
@@ -84,5 +84,37 @@ describe("loadConfig dataDir (F-04)", () => {
     expect(loadConfig().dataDir).toBe("/app/data");
     process.env.DATA_DIR = "./custom-data";
     expect(loadConfig().dataDir).toBe("./custom-data");
+  });
+});
+
+describe("loadConfig port (default 8080)", () => {
+  const OLD = process.env.PORT;
+
+  afterEach(() => {
+    if (OLD === undefined) delete process.env.PORT;
+    else process.env.PORT = OLD;
+  });
+
+  it("defaults to 8080 — port 6000 is on Chromium's unsafe-ports list, so a fresh user opening the dashboard in desktop Chrome got a blank page (ERR_UNSAFE_PORT)", () => {
+    delete process.env.PORT;
+    expect(loadConfig().port).toBe(8080);
+  });
+
+  it("an explicit PORT still wins over the default", () => {
+    process.env.PORT = "6000";
+    expect(loadConfig().port).toBe(6000);
+    process.env.PORT = "9090";
+    expect(loadConfig().port).toBe(9090);
+  });
+});
+
+describe("isChromiumUnsafePort", () => {
+  it("flags 6000 and other restricted ports, passes 8080", () => {
+    expect(isChromiumUnsafePort(6000)).toBe(true);
+    expect(isChromiumUnsafePort(6667)).toBe(true);
+    expect(isChromiumUnsafePort(22)).toBe(true);
+    expect(isChromiumUnsafePort(8080)).toBe(false);
+    expect(isChromiumUnsafePort(80)).toBe(false);
+    expect(isChromiumUnsafePort(443)).toBe(false);
   });
 });

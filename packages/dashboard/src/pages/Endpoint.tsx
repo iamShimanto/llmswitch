@@ -184,9 +184,9 @@ export default function Endpoint() {
                 <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                 <span className="w-14 text-sm text-zinc-400">Local</span>
                 <code className="min-w-0 flex-1 truncate font-mono text-sm">
-                  http://localhost:{info?.port ?? 6000}/v1
+                  http://localhost:{info?.port ?? 8080}/v1
                 </code>
-                <CopyBtn text={`http://localhost:${info?.port ?? 6000}/v1`} />
+                <CopyBtn text={`http://localhost:${info?.port ?? 8080}/v1`} />
               </div>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-zinc-800 pt-3">

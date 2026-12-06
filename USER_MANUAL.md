@@ -1,7 +1,7 @@
 # LLMSwitch — User Manual
 
 One gateway, every AI: point any OpenAI-compatible client at
-`http://localhost:6000/v1` and LLMSwitch routes the request across your
+`http://localhost:8080/v1` and LLMSwitch routes the request across your
 connected providers, with fallback, quotas and cost tracking. This manual
 covers installing it, connecting providers, using it every day, and fixing
 the things that go wrong. The short version lives in [README.md](README.md);
@@ -21,7 +21,7 @@ the run-it-quick version in [RUN.md](RUN.md).
 | npm | Ships with Node. No pnpm, no yarn — this repo uses npm workspaces. |
 | git | To clone and to update later. |
 | OS | Windows, macOS or Linux. |
-| Ports | **6000** by default. If 6000 is busy, the gateway takes the next free port (6001, 6002…) and prints which one — that is normal, not an error. |
+| Ports | **8080** by default. If 8080 is busy, the gateway takes the next free port (8081, 8082…) and prints which one — that is normal, not an error. |
 | Disk | ~500 MB for the checkout + `node_modules`; the SQLite database grows with usage logs (a few MB per month of normal use). |
 | Docker (optional) | Only for the Docker path (§9). Docker Desktop on Windows/macOS, or the Docker Engine on Linux. |
 
@@ -58,11 +58,11 @@ What each step does:
 When it is up you will see something like:
 
 ```text
-LLMSwitch v0.1.2 listening on http://127.0.0.1:6000
-API: http://127.0.0.1:6000/v1   Dashboard: http://127.0.0.1:6000/
+LLMSwitch v0.1.2 listening on http://127.0.0.1:8080
+API: http://127.0.0.1:8080/v1   Dashboard: http://127.0.0.1:8080/
 ```
 
-Open **http://localhost:6000** in your browser.
+Open **http://localhost:8080** in your browser.
 
 > Starting from a different directory is fine: whether you run the gateway
 > from the repo root or via `npm --workspace @llmswitch/core run dev`, it
@@ -75,8 +75,8 @@ Open **http://localhost:6000** in your browser.
 
 - Use **PowerShell** (or Windows Terminal). The commands above work as-is in
   PowerShell; separate chained commands with `;` if you put them on one line.
-- Set a one-off variable with `$env:PORT=6000` (PowerShell syntax), not
-  `PORT=6000 …` — that form is for macOS/Linux shells.
+- Set a one-off variable with `$env:PORT=8080` (PowerShell syntax), not
+  `PORT=8080 …` — that form is for macOS/Linux shells.
 - **Do not clone into a OneDrive-synced folder** (e.g.
   `C:\Users\<you>\OneDrive\Desktop\llmswitch`). OneDrive locks files while it
   syncs them, and `npm install` / `npm run build` / the running gateway can
@@ -91,7 +91,7 @@ Open **http://localhost:6000** in your browser.
 
 ## 3. First run
 
-1. Start the gateway (`npm run dev`) and open **http://localhost:6000**.
+1. Start the gateway (`npm run dev`) and open **http://localhost:8080**.
 2. **Log in to the dashboard.** The default password is:
 
    ```text
@@ -123,7 +123,7 @@ Open **http://localhost:6000** in your browser.
 5. **Test it:**
 
    ```bash
-   curl http://localhost:6000/v1/models -H "Authorization: Bearer <your-key>"
+   curl http://localhost:8080/v1/models -H "Authorization: Bearer <your-key>"
    ```
 
    A JSON list of models means the gateway is live.
@@ -164,7 +164,7 @@ The sidebar is grouped into sections. The pages you will use most:
   per-key RPM limits and monthly budgets. This is the key your tools send as
   `Authorization: Bearer <key>`.
 - **API Endpoint** — the connection card for your tools: base URL
-  (`http://localhost:6000/v1`), your gateway key, and the `auto` model.
+  (`http://localhost:8080/v1`), your gateway key, and the `auto` model.
 - **Usage** — the request log: every routed request with provider, model,
   latency, tokens and cost.
 - **Routing** — routing rules and the routing explainer: pin a model name or
@@ -222,7 +222,7 @@ may restrict it at any time.
    machine (or the callback port is not the browser's machine).
 4. Copy the **full address-bar URL** from that tab and paste it into the
    "Complete sign-in" box back in the dashboard (the field's placeholder
-   shows the shape: `http://localhost:6000/api/oauth/…/callback?code=…&state=…`).
+   shows the shape: `http://localhost:8080/api/oauth/…/callback?code=…&state=…`).
    Optionally give the account a name, then click **Complete sign-in**.
 5. The card shows a **Connected** badge with the account email. Address
    models as `antigravity:<model-id>`.
@@ -266,17 +266,17 @@ Notes that apply to cookie providers generally:
 Any OpenAI-compatible client works with three values:
 
 ```text
-Base URL: http://localhost:6000/v1
+Base URL: http://localhost:8080/v1
 API Key:  <your gateway key from §3 step 3>
 Model:    auto
 ```
 
 - **VS Code + Continue** (`~/.continue/config.json` → `models[]`):
-  `{ "title": "LLMSwitch", "provider": "openai", "model": "auto", "apiKey": "<key>", "apiBase": "http://localhost:6000/v1" }`
+  `{ "title": "LLMSwitch", "provider": "openai", "model": "auto", "apiKey": "<key>", "apiBase": "http://localhost:8080/v1" }`
 - **Cursor**: Settings → Models → set OpenAI API Key, enable "Override OpenAI
-  Base URL" to `http://localhost:6000/v1`.
+  Base URL" to `http://localhost:8080/v1`.
 - **Cline** (VS Code): settings → API Provider = "OpenAI Compatible",
-  Base URL `http://localhost:6000/v1`, API Key `<key>`, Model `auto`.
+  Base URL `http://localhost:8080/v1`, API Key `<key>`, Model `auto`.
 
 The CLI prints the same snippets for you (from the repo root, after a build):
 
@@ -330,8 +330,8 @@ lives in `data/llmswitch.db`, which `git pull` never touches — but copy the
 | Two different gateway keys / two dashboards depending on how you start | You are running an old version: the database directory used to be relative to the current directory, so starting from `packages/core` and from the repo root made two databases. | Update to a version with the fix (2026-12-03 or later), delete the stray `packages/core/data/` folder, and keep only the repo-root `data/`. |
 | `npx llmswitch` → 404 | The unscoped `llmswitch` name belongs to a different package. | Use `npx @llmswitch/cli` (or `npm install -g @llmswitch/cli`). |
 | `pnpm: command not found` | Old docs said pnpm; the repo is npm workspaces. | Use `npm install` / `npm run build` / `npm run dev`. |
-| Port 6000 already in use | Another gateway (or another app) holds the port. | The gateway automatically takes the next free port (6001, 6002…) and prints it — just open that port. Or stop the other instance. |
-| Dashboard never loads in desktop Chrome — blank page, `ERR_UNSAFE_PORT` (but `curl http://localhost:6000/api/health` answers) | Port 6000 is on Chromium's unsafe-ports list, so Chrome refuses to connect at all. API clients are unaffected. | Start Chrome with `--explicitly-allowed-ports=6000`, or run the gateway on another port (`PORT=8080 npm run dev` / `PORT=8080` in Docker `-e`). The default port stays 6000 on purpose; the startup log prints this warning. |
+| Port 8080 already in use | Another gateway (or another app) holds the port. | The gateway automatically takes the next free port (8081, 8082…) and prints it — just open that port. Or stop the other instance. |
+| Dashboard never loads in desktop Chrome — blank page, `ERR_UNSAFE_PORT` (but `curl` answers) | You are running on a port from Chromium's unsafe-ports list (e.g. the old default 6000). The default port is now 8080, which Chrome accepts. | Run on the default port (no override), or start Chrome with `--explicitly-allowed-ports=<port>`. The startup log prints a warning whenever the gateway runs on an unsafe port. |
 | Login fails with the default password | The password was already changed, or you are looking at a different database (see the two-databases row). | If the password was changed and forgotten, reset it (§10 FAQ). If you have two `data/` folders, keep the repo-root one. |
 | "Change the default password" keeps appearing | You clicked **Later** (it reappears next session) or the password is still the default. | Set a new password (min 8 characters) in the box, or in **Settings → Security**. |
 | Provider Test fails with an auth error (401/403) | The key is wrong, expired, or a placeholder. | Re-copy the key from the provider's console and re-save it on the provider page. A dummy key never connects. |
@@ -348,13 +348,13 @@ lives in `data/llmswitch.db`, which `git pull` never touches — but copy the
 
 ```bash
 docker run -d --name llmswitch --restart unless-stopped \
-  -p 127.0.0.1:6000:6000 \
+  -p 127.0.0.1:8080:8080 \
   -v llmswitch-data:/app/data \
   iamshimanto/llmswitch:latest
 ```
 
 Also on GHCR: `ghcr.io/iamshimanto/llmswitch:latest`. Open
-http://localhost:6000. The first-run gateway key is printed in the
+http://localhost:8080. The first-run gateway key is printed in the
 container logs (`docker logs llmswitch`); the dashboard password is
 `llmswitch` (change it after login).
 
@@ -370,7 +370,7 @@ cp .env.example .env   # fill in the provider keys you have
 docker compose up -d
 ```
 
-Compose starts two services: `llmswitch` (the gateway, port 6000) and
+Compose starts two services: `llmswitch` (the gateway, port 8080) and
 `browser-bridge` (a helper the gateway uses for some web-session
 providers; it is internal only and publishes no host port). The gateway's
 data lives in the `llmswitch-data` volume (`/app/data` in the container).
@@ -388,7 +388,7 @@ docker compose down -v       # stop AND delete the volume — all data gone
 
 ```bash
 docker build -t llmswitch:local .
-docker run -d --name llmswitch -p 127.0.0.1:6000:6000 -v llmswitch-data:/app/data llmswitch:local
+docker run -d --name llmswitch -p 127.0.0.1:8080:8080 -v llmswitch-data:/app/data llmswitch:local
 ```
 
 The image is multi-stage (`node:22-alpine`): it installs dependencies,
@@ -401,8 +401,8 @@ into a slim runtime image. Inside the container the gateway runs as
 
 - Provider keys go in `.env` next to `docker-compose.yml` (compose reads it
   via `env_file`) — or add them in the dashboard after first run.
-- To run on a different host port: change the `6000:6000` mapping
-  (`-p 127.0.0.1:6101:6000`) — the container still listens on 6000 inside.
+- To run on a different host port: change the `8080:8080` mapping
+  (`-p 127.0.0.1:6101:8080`) — the container still listens on 8080 inside.
 - The gateway binds `0.0.0.0` inside the container (so Docker can forward
   the port); the published port is bound to `127.0.0.1` on the host by the
   examples above, so it is localhost-only from the outside.

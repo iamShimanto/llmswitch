@@ -5,13 +5,16 @@ services:
     container_name: llmswitch
     restart: unless-stopped
     ports:
-      - "6000:6000"
+      # Host and container port both follow PORT (default 8080). The live
+      # VPS pins PORT=6000 in its own .env so nginx (proxy_pass
+      # 127.0.0.1:6000) keeps working; fresh installs get 8080:8080.
+      - "${PORT:-8080}:${PORT:-8080}"
     volumes:
       - llmswitch-data:/app/data
     env_file:
       - .env
     environment:
-      PORT: 6000
+      PORT: "${PORT:-8080}"
       DATA_DIR: /app/data
       CHATGPT_BRIDGE_URL: http://browser-bridge:6100
       # gemini.google.com answers with >16KB of headers (a wall of

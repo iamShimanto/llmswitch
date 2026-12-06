@@ -7,10 +7,10 @@ const { app, BrowserWindow } = require("electron");
 const path = require("node:path");
 
 async function boot() {
-  // start the gateway (uses PORT env or 6000)
+  // start the gateway (uses PORT env or 8080)
   const { start } = require("@llmswitch/core");
   await start();
-  const port = process.env.PORT || "6000";
+  const port = process.env.PORT || "8080";
 
   const win = new BrowserWindow({
     width: 1280,
