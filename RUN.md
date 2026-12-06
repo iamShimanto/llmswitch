@@ -20,8 +20,8 @@ npm run dev
 port 6000. Do not skip `npm run build` — the gateway imports the pack's
 built output, and starting without it crashes on first load.
 
-> `npx llmswitch` / `npm install -g llmswitch` do not exist yet — the package
-> has not been published to npm. Clone + build (above) is the way to run it.
+> Install from npm: `npm install -g @llmswitch/cli`, or run it with
+> `npx @llmswitch/cli`. Clone + build (above) also works.
 
 ### 2) Docker
 
