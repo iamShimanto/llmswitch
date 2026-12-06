@@ -1,5 +1,15 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-06: **v0.1.3 live — default port 6000 → 8080.** Port 6000 is
+> on Chromium's unsafe-ports list, so fresh users opening the dashboard in
+> desktop Chrome got a blank page (`ERR_UNSAFE_PORT`); the gateway now
+> listens on 8080 by default and the startup log warns whenever it runs on
+> any unsafe-list port (explicit `PORT` / `--port` still wins). Docker
+> compose follows `PORT` (default 8080); the live VPS pins `PORT=6000` in
+> its own `.env`, so nginx (`proxy_pass 127.0.0.1:6000`) is unaffected.
+> Docs, CLI help, Vite dev proxy, desktop shell and the dashboard Endpoint
+> fallback all updated to 8080.
+>
 > UPDATE 2026-12-06: **v0.1.2 live — global-install data-dir fix.** A global
 > install no longer defaults its SQLite dir to `./data` (which died with
 > EPERM when run from a non-writable cwd, e.g. Git Bash `/` =
