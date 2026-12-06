@@ -5,6 +5,9 @@
     "vitest": "^2.1.0",
     "@types/ws": "^8.18.2"
   },
+  "files": [
+    "dist"
+  ],
   "main": "./dist/src/index.js",
   "name": "@llmswitch/web-session",
   "private": false,
@@ -18,7 +21,7 @@
   },
   "type": "module",
   "types": "./dist/src/index.d.ts",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "dependencies": {
     "parse5": "^8.0.1",
     "ws": "^8.22.0"
