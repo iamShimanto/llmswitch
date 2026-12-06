@@ -17,7 +17,7 @@
     "typecheck": "npm run build --workspace @llmswitch/web-session --if-present && npm run typecheck --workspaces --if-present"
   },
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "workspaces": [
     "packages/*",
     "packs/*"
