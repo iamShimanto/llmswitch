@@ -8,6 +8,10 @@
   "main": "./dist/src/index.js",
   "name": "@llmswitch/web-session",
   "private": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iamShimanto/llmswitch"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run"
