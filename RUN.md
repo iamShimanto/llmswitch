@@ -71,6 +71,8 @@ Model:    auto
 - **SQLite**, zero config. First run e auto-create hoy:
   - source: `<repo-root>/data/llmswitch.db` — start korar directory jai hok
     na keno, ektai DB (repo root er `data/` folder).
+  - global install (`npm install -g @llmswitch/cli`): `~/.llmswitch/data/llmswitch.db`
+    — home directory te, start korar directory er upor nirvor kore na.
   - docker: `/app/data/llmswitch.db` (volume e persist)
 - Keys, provider config, usage logs, quotas — sob local DB te. Bahirer kichu lagbe na.
 - Scale lagle `DATABASE_URL=postgres://...` dile Postgres e switch (P1).

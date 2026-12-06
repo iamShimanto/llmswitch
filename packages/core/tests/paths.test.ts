@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { defaultDataDir, findRepoRoot, resolveDashboardDir } from "../src/paths.js";
@@ -38,8 +38,14 @@ describe("checkout path resolution (F-02/F-04)", () => {
     expect(defaultDataDir(from)).toBe(join(fakeRoot, "data"));
   });
 
-  it("defaultDataDir falls back to ./data outside a checkout", () => {
-    expect(defaultDataDir(`file://${join(tmpdir(), "not-a-checkout", "x.ts")}`)).toBe("./data");
+  it("defaultDataDir falls back to ~/.llmswitch/data outside a checkout", () => {
+    // A global npm install has no repo root: the old cwd-relative "./data"
+    // died with EPERM whenever the shell's cwd was not writable
+    // (Git Bash `/` = C:\Program Files\Git). The fallback must be
+    // home-based and absolute, never cwd-relative.
+    const dir = defaultDataDir(`file://${join(tmpdir(), "not-a-checkout", "x.ts")}`);
+    expect(dir).toBe(join(homedir(), ".llmswitch", "data"));
+    expect(isAbsolute(dir)).toBe(true);
   });
 
   it("resolveDashboardDir finds the built dashboard in the checkout", () => {

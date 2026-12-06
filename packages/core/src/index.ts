@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { findRepoRoot } from "./paths.js";
+import { getCoreVersion } from "./version.js";
 import { detectLocalProviders } from "./providers/local.js";
 import { registry } from "./providers/registry.js";
 import { createServer, listenWithFallback } from "./server.js";
@@ -78,7 +79,7 @@ export async function start(): Promise<void> {
   // realtime websocket: GET /v1/ws (same gateway-key auth as /v1/*)
   attachWs(server, { router, store: serverStore });
 
-  log("info", `LLMSwitch v0.1.0 listening on http://${host}:${port}`);
+  log("info", `LLMSwitch v${getCoreVersion()} listening on http://${host}:${port}`);
   log("info", `API: http://${host}:${port}/v1   Dashboard: http://${host}:${port}/`);
   if (port === 6000) {
     // Chromium refuses port 6000 outright (unsafe-ports list) — the page

@@ -58,7 +58,7 @@ What each step does:
 When it is up you will see something like:
 
 ```text
-LLMSwitch v0.1.0 listening on http://127.0.0.1:6000
+LLMSwitch v0.1.2 listening on http://127.0.0.1:6000
 API: http://127.0.0.1:6000/v1   Dashboard: http://127.0.0.1:6000/
 ```
 
@@ -67,6 +67,9 @@ Open **http://localhost:6000** in your browser.
 > Starting from a different directory is fine: whether you run the gateway
 > from the repo root or via `npm --workspace @llmswitch/core run dev`, it
 > uses the same dashboard and the same database (`<repo>/data/llmswitch.db`).
+> A global install (`npm install -g @llmswitch/cli`) keeps its database in
+> `~/.llmswitch/data/llmswitch.db` instead, so it never depends on the
+> directory you start it from.
 
 ### Windows notes
 
@@ -133,6 +136,7 @@ logs, quotas and combos:
 | Run method | Database file |
 |---|---|
 | From source | `<repo>/data/llmswitch.db` (repo root's `data/` folder, whatever directory you start from) |
+| Global install (`npm install -g @llmswitch/cli`) | `~/.llmswitch/data/llmswitch.db` (your home directory, whatever directory you start from) |
 | Docker | `/app/data/llmswitch.db` inside the container (persisted via the `llmswitch-data` volume — see §9) |
 
 Back up by copying the `data/` folder while the gateway is stopped. There is
