@@ -19,5 +19,5 @@ COPY --from=build /app/packages ./packages
 COPY --from=build /app/packs ./packs
 RUN npm ci --omit=dev --no-audit --no-fund
 VOLUME ["/app/data"]
-EXPOSE 6000
+EXPOSE 8080
 CMD ["node", "packages/cli/bin/llmswitch.js", "serve"]

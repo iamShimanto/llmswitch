@@ -235,7 +235,7 @@ export const CODEX_OAUTH_FLOW: ProviderOAuthFlow = {
   displayName: "Codex",
   // OpenAI registers ONLY the Codex CLI's own loopback redirect for
   // the public client; any other redirect_uri (e.g. the gateway's
-  // localhost:6000 callback) fails the authorize step with
+  // localhost:8080 callback) fails the authorize step with
   // invalid_authorize_request — live-verified 2026-11-07.
   redirectUriOverride: "http://localhost:1455/auth/callback",
   buildAuthUrl: buildCodexAuthUrl,

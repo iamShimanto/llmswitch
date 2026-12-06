@@ -1,6 +1,6 @@
 # LLMSwitch — One Endpoint, Every AI
 
-> Point any OpenAI-compatible client at `http://localhost:6000/v1` and route
+> Point any OpenAI-compatible client at `http://localhost:8080/v1` and route
 > across 256 providers with auto-fallback, cost controls, and a dashboard —
 > all running locally on your machine. Free and open source (MIT).
 
@@ -40,7 +40,7 @@
 
 ```bash
 docker run -d --name llmswitch --restart unless-stopped \
-  -p 127.0.0.1:6000:6000 \
+  -p 127.0.0.1:8080:8080 \
   -v llmswitch-data:/app/data \
   iamshimanto/llmswitch:latest
 ```
@@ -49,7 +49,7 @@ The `-v llmswitch-data:/app/data` volume is what keeps your keys, settings,
 and usage history — without it, everything is lost when the container is
 removed. Also published on GHCR as `ghcr.io/iamshimanto/llmswitch:latest`.
 
-Then open **http://localhost:6000**. Your first-run gateway API key is
+Then open **http://localhost:8080**. Your first-run gateway API key is
 printed in the logs:
 
 ```bash
@@ -69,7 +69,7 @@ npm run build     # do not skip: the gateway needs the built output
 npm run dev
 ```
 
-Open **http://localhost:6000**. The console prints your first-run API key
+Open **http://localhost:8080**. The console prints your first-run API key
 once — copy it; if you miss it, create a new key in the dashboard under
 **API Keys**.
 
@@ -82,7 +82,7 @@ once — copy it; if you miss it, create a new key in the dashboard under
 Replace `<your-key>` with the gateway API key from the first run:
 
 ```bash
-curl http://localhost:6000/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer <your-key>" \
   -H "Content-Type: application/json" \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "Say hello in one sentence."}]}'
@@ -98,7 +98,7 @@ Or from Python, with the official OpenAI client:
 
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://localhost:6000/v1", api_key="<your-key>")
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="<your-key>")
 resp = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "Say hello in one sentence."}])
 print(resp.choices[0].message.content)
 ```
@@ -109,14 +109,14 @@ If the keyless providers are your only connection, the request still works
 ## Connect it to your tools
 
 Every tool below needs the same three values: Base URL
-`http://localhost:6000/v1`, your gateway API key, and model `auto` (or
+`http://localhost:8080/v1`, your gateway API key, and model `auto` (or
 `provider:model`, or a combo name).
 
 | Tool | How to point it at LLMSwitch |
 |---|---|
 | **Cline** (VS Code) | Settings → API Provider → **OpenAI Compatible** → Base URL + key + model `auto`. |
-| **Cursor** | Settings → Models → set OpenAI API key, enable **Override OpenAI Base URL** → `http://localhost:6000/v1`. |
-| **Continue** (VS Code) | `~/.continue/config.json` → add a model with `provider: "openai"`, `model: "auto"`, `apiBase: "http://localhost:6000/v1"`. |
+| **Cursor** | Settings → Models → set OpenAI API key, enable **Override OpenAI Base URL** → `http://localhost:8080/v1`. |
+| **Continue** (VS Code) | `~/.continue/config.json` → add a model with `provider: "openai"`, `model: "auto"`, `apiBase: "http://localhost:8080/v1"`. |
 | **Any OpenAI-compatible client** | Same three values above. If it speaks the OpenAI API, it works. |
 | **CLI wizard** | `node packages/cli/bin/llmswitch.js setup --tool <cline\|cursor\|vscode\|continue>` writes the config for you. |
 
@@ -168,7 +168,7 @@ connect from the same Providers page — see
 1. **`npm run dev` crashes with `ERR_MODULE_NOT_FOUND`** — run `npm run build` once first.
 2. **Dashboard blank / `Cannot GET /`** — the dashboard wasn't built; run `npm run build`, then restart.
 3. **`npx llmswitch` → 404** — the unscoped `llmswitch` name belongs to a different package. Use `npx @llmswitch/cli` instead.
-4. **Dashboard blank in desktop Chrome even though `curl` works (`ERR_UNSAFE_PORT`)** — port 6000 is on Chromium's unsafe-ports list. Start Chrome with `--explicitly-allowed-ports=6000`, or run the gateway on another port: `PORT=8080 npm run dev`. The default port stays 6000; API clients (curl, Cursor, Continue) are unaffected.
+4. **Dashboard blank in desktop Chrome even though `curl` works (`ERR_UNSAFE_PORT`)** — you are running on a port from Chromium's unsafe-ports list (e.g. the old default 6000). The default port is now 8080, which Chrome accepts; if you overrode it to an unsafe port, start Chrome with `--explicitly-allowed-ports=<port>`, or run the gateway on a safe port: `PORT=8080 npm run dev`. API clients (curl, Cursor, Continue) are unaffected.
 
 Full table: [User Manual §8](USER_MANUAL.md#8-troubleshooting).
 

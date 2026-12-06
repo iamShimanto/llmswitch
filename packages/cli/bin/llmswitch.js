@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * llmswitch CLI
- *   llmswitch serve [--port 6000] [--data-dir ./data]   start the gateway (default)
+ *   llmswitch serve [--port 8080] [--data-dir ./data]   start the gateway (default)
  *   llmswitch providers                                 list connected providers
  *   llmswitch test                                      ping every connected provider
  *   llmswitch chat "prompt" [--model auto]             one-shot chat via router
@@ -1035,7 +1035,7 @@ async function main() {
   if (cmd === "costs") return cmdCosts();
   if (cmd === "completion") return cmdCompletion();
   if (cmd && cmd !== "serve" && !cmd.startsWith("--")) {
-    console.error(`unknown command: ${cmd}\nusage: llmswitch [serve|providers|test|keys|compress|chat|models|doctor|mcp|login|logout|sessions|cookies|cookie-chat|setup|bench|quota|costs|completion] [--port 6000] [--data-dir ./data]`);
+    console.error(`unknown command: ${cmd}\nusage: llmswitch [serve|providers|test|keys|compress|chat|models|doctor|mcp|login|logout|sessions|cookies|cookie-chat|setup|bench|quota|costs|completion] [--port 8080] [--data-dir ./data]`);
     process.exit(1);
   }
   const port = flag("--port");

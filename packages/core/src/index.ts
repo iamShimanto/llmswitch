@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { loadConfig } from "./config.js";
+import { isChromiumUnsafePort, loadConfig } from "./config.js";
 import { findRepoRoot } from "./paths.js";
 import { getCoreVersion } from "./version.js";
 import { detectLocalProviders } from "./providers/local.js";
@@ -81,10 +81,10 @@ export async function start(): Promise<void> {
 
   log("info", `LLMSwitch v${getCoreVersion()} listening on http://${host}:${port}`);
   log("info", `API: http://${host}:${port}/v1   Dashboard: http://${host}:${port}/`);
-  if (port === 6000) {
-    // Chromium refuses port 6000 outright (unsafe-ports list) — the page
+  if (isChromiumUnsafePort(port)) {
+    // Chromium refuses unsafe-list ports outright — the dashboard page
     // stays blank with ERR_UNSAFE_PORT even though the gateway is up.
-    log("warn", "Port 6000 is on Chromium's unsafe-ports list: desktop Chrome shows a blank page (ERR_UNSAFE_PORT). Start Chrome with --explicitly-allowed-ports=6000, or run with PORT=8080.");
+    log("warn", `Port ${port} is on Chromium's unsafe-ports list: desktop Chrome shows a blank page (ERR_UNSAFE_PORT). Start Chrome with --explicitly-allowed-ports=${port}, or run with PORT=8080.`);
   }
   if (providers.length === 0) {
     log("warn", "No providers connected — set e.g. GROQ_API_KEY and restart.");
