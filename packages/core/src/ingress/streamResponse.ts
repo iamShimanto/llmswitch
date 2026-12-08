@@ -128,3 +128,32 @@ export function terminalErrorMiddleware(
     errorType: "internal_error",
   });
 }
+
+/**
+ * Periodic SSE heartbeat while waiting on a silent upstream (long
+ * reasoning with no chunks). Keeps Cloudflare/client connections from
+ * dropping the idle proxied response. Anthropic clients get the
+ * protocol `ping` event; OpenAI-wire clients get an SSE comment, which
+ * every SSE parser ignores. Returns an idempotent stop function; the
+ * timer also stops itself on client close or write failure.
+ */
+export function startSseHeartbeat(
+  res: Response,
+  format: StreamErrorFormat,
+  intervalMs = 15_000,
+): () => void {
+  const frame =
+    format === "anthropic" ? `event: ping\ndata: {"type":"ping"}\n\n` : ": ping\n\n";
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+  };
+  const timer = setInterval(() => {
+    if (!safeStreamWrite(res, frame)) stop();
+  }, intervalMs);
+  timer.unref?.();
+  res.once("close", stop);
+  return stop;
+}

@@ -18,6 +18,7 @@ import {
 import { classifyError, classifyStatus, UpstreamError, summarizeUpstreamBody } from "../router/errors.js";
 import { parseQuotaHeaders, type QuotaInfo } from "../quota/telemetry.js";
 import type { SafeguardsForward } from "../safeguards/types.js";
+import { createIdleAbort } from "./idleTimeout.js";
 
 export interface ExecuteResult {
   response?: ChatCompletionResponse;
@@ -119,11 +120,13 @@ async function* sseToOpenAI(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   convert: (data: any) => Record<string, unknown> | null,
   passthrough: boolean,
+  onChunk?: () => void,
 ): AsyncGenerator<Record<string, unknown>> {
   const decoder = new TextDecoder();
   let buf = "";
   for (;;) {
     const { done, value } = await reader.read();
+    if (value && value.byteLength > 0) onChunk?.();
     if (done) break;
     buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
     const parts = buf.split("\n\n");
@@ -175,8 +178,12 @@ export async function executeProvider(
       delete (wire.body as Record<string, unknown>)[k];
     }
   }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Streaming: timeoutMs is an IDLE timeout (reset on headers + every
+  // chunk) so long generations are not aborted for total duration.
+  // Non-streaming: touch() is never called, so it stays a total timeout
+  // that also covers the response-body read below.
+  const streaming = body.stream === true;
+  const timeout = createIdleAbort(timeoutMs);
 
   let res: Response;
   try {
@@ -184,18 +191,20 @@ export async function executeProvider(
       method: "POST",
       headers: wire.headers,
       body: JSON.stringify(wire.body),
-      signal: ctrl.signal,
+      signal: timeout.signal,
     });
   } catch (err) {
-    clearTimeout(timer);
+    timeout.clear();
+    if (timeout.timedOut) {
+      throw new UpstreamError("timeout", 0, timeout.timeoutMessage(streaming));
+    }
     throw new UpstreamError(classifyError(err), 0, `network error: ${(err as Error).message}`);
-  } finally {
-    // keep timer until body consumed for streams; cleared below for non-stream
   }
+  if (streaming) timeout.touch(); // headers received: idle window restarts
 
   if (!res.ok) {
-    clearTimeout(timer);
     const text = await res.text().catch(() => "");
+    timeout.clear();
     throw new UpstreamError(
       classifyStatus(res.status),
       res.status,
@@ -206,18 +215,23 @@ export async function executeProvider(
   const latencyMs = Date.now() - started;
   const quota = parseQuotaHeaders(res.headers);
 
-  if (body.stream === true) {
+  if (streaming) {
     if (!res.body) {
-      clearTimeout(timer);
+      timeout.clear();
       throw new UpstreamError("server_error", res.status, "empty stream body");
     }
     const passthrough = wire.streamEvent === null;
     const convert = wire.streamEvent ?? ((d: any) => d);
     const gen = (async function* () {
       try {
-        yield* sseToOpenAI(res.body!.getReader(), convert, passthrough);
+        yield* sseToOpenAI(res.body!.getReader(), convert, passthrough, () => timeout.touch());
+      } catch (err) {
+        if (timeout.timedOut) {
+          throw new UpstreamError("timeout", 0, timeout.timeoutMessage(true));
+        }
+        throw err;
       } finally {
-        clearTimeout(timer);
+        timeout.clear();
         try {
           await res.body!.cancel();
         } catch {
@@ -228,8 +242,11 @@ export async function executeProvider(
     return { stream: gen, providerId: provider.id, model, latencyMs, quota };
   }
 
-  clearTimeout(timer);
   const json = (await res.json().catch(() => null)) as any;
+  timeout.clear();
+  if (timeout.timedOut) {
+    throw new UpstreamError("timeout", 0, timeout.timeoutMessage(false));
+  }
   if (!json) throw new UpstreamError("server_error", res.status, "invalid JSON from upstream");
   const response = wire.toOpenAI(json);
   return {

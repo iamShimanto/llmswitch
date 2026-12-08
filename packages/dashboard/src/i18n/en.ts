@@ -295,6 +295,8 @@ export const en: Record<string, string> = {
   "settings.safeguardsHint": "Model that reviews pending tool calls when Claude Code asks this gateway for server-side safety checks. auto = Groq GPT-OSS 120B when Groq is connected, otherwise the session model. off = report unsupported. Or enter an exact model/combo, e.g. groq:openai/gpt-oss-120b.",
   "settings.safeguardsWarning": "Privacy: the classifier model sees a trimmed conversation plus the pending tool calls and recent tool results. Pick a model/provider you trust with that content.",
   "settings.safeguardsTimeout": "Classifier timeout (ms)",
+  "settings.streamIdleTitle": "Stream idle timeout (ms)",
+  "settings.streamIdleHint": "How long a streaming response may stay silent before the gateway aborts it. This is an idle timeout, not a total limit: it resets on every chunk, and SSE heartbeats keep the connection alive while the model thinks. Default 300000 (5 minutes), range 30000–1800000.",
   "settings.dashboardPassword": "Dashboard password",
   "settings.dashboardPasswordHint": "Used on the dashboard login screen. Changing it signs out other sessions.",
   "settings.currentPassword": "Current password",

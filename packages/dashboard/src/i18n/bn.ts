@@ -295,6 +295,8 @@ export const bn: Record<string, string> = {
   "settings.safeguardsHint": "Claude Code যখন এই gateway-র কাছে server-side safety check চায়, তখন pending tool call review করা model। auto = Groq connected থাকলে Groq GPT-OSS 120B, নাহলে session model। off = unsupported জানানো হবে। অথবা exact model/combo দিন, যেমন groq:openai/gpt-oss-120b।",
   "settings.safeguardsWarning": "Privacy: classifier model ছাঁটা conversation, pending tool call আর সাম্প্রতিক tool result দেখতে পায়। এমন model/provider বেছে নিন যাকে এই content দিয়ে বিশ্বাস করেন।",
   "settings.safeguardsTimeout": "Classifier timeout (ms)",
+  "settings.streamIdleTitle": "Stream idle timeout (ms)",
+  "settings.streamIdleHint": "Streaming response কতক্ষণ চুপ থাকলে gateway abort করবে। এটি idle timeout, total limit নয়: প্রতিটি chunk-এ reset হয়, আর model ভাবার সময় SSE heartbeat connection বাঁচিয়ে রাখে। Default 300000 (5 মিনিট), range 30000–1800000।",
   "settings.dashboardPassword": "ড্যাশবোর্ড পাসওয়ার্ড",
   "settings.dashboardPasswordHint": "ড্যাশবোর্ড লগইন স্ক্রিনে লাগে। বদলালে অন্য সেশন সাইন আউট হয়ে যাবে।",
   "settings.currentPassword": "বর্তমান পাসওয়ার্ড",

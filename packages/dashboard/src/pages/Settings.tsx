@@ -79,6 +79,7 @@ export default function Settings() {
   const [globalBudget, setGlobalBudget] = useState("");
   const [safeguardsModel, setSafeguardsModel] = useState("auto");
   const [safeguardsTimeout, setSafeguardsTimeout] = useState("30000");
+  const [streamIdleTimeout, setStreamIdleTimeout] = useState("300000");
   const [theme, setTheme] = useState<Theme>("dark");
 
   const load = () => {
@@ -95,6 +96,7 @@ export default function Settings() {
         setRetentionDays(String(c.usage_retention_days?.value ?? 180));
         setSafeguardsModel(c.safeguards_classifier_model?.value ?? "auto");
         setSafeguardsTimeout(String(c.safeguards_classifier_timeout_ms?.value ?? 30000));
+        setStreamIdleTimeout(String(c.stream_idle_timeout_ms?.value ?? 300000));
       })
       .catch((e) => setError(String(e)));
   };
@@ -117,6 +119,7 @@ export default function Settings() {
       global_budget_usd: globalBudget.trim() ? Number(globalBudget) : null,
       safeguards_classifier_model: safeguardsModel.trim() || "auto",
       safeguards_classifier_timeout_ms: Number(safeguardsTimeout) || 30000,
+      stream_idle_timeout_ms: Number(streamIdleTimeout) || 300000,
     };
     if (patch.global_budget_usd != null && !(patch.global_budget_usd > 0)) {
       setError(t("settings.budgetPositive"));
@@ -203,6 +206,22 @@ export default function Settings() {
               <li><code className="text-zinc-300">auto</code>{t("settings.letsDecide")}</li>
             </ul>
             <p className={hint}>Explain any decision on the Routing page (/explain).</p>
+          </div>
+          <div className={row}>
+            <label className={label}>
+              {t("settings.streamIdleTitle")}
+              <Source source={cfg.stream_idle_timeout_ms?.source ?? "default"} />
+            </label>
+            <input
+              type="number"
+              min={30000}
+              max={1800000}
+              step={1000}
+              value={streamIdleTimeout}
+              onChange={(e) => setStreamIdleTimeout(e.target.value)}
+              className={input}
+            />
+            <p className={hint}>{t("settings.streamIdleHint")}</p>
           </div>
         </div>
       )}

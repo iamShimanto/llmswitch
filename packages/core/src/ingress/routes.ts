@@ -7,8 +7,10 @@ import {
   safeStreamEnd,
   safeStreamWrite,
   sendTerminalRouteError,
+  startSseHeartbeat,
   terminalErrorMiddleware,
 } from "./streamResponse.js";
+import { resolveStreamIdleTimeoutMs } from "../executor/idleTimeout.js";
 import { fetchPageText, mapSiteLinks, webSearch } from "../search/index.js";
 import { RoutingEventLog } from "../router/events.js";
 import { antigravityAccountQuotas } from "../quota/antigravityQuota.js";
@@ -218,6 +220,18 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     const db = store.getSetting("safeguards_classifier_model");
     if (db != null && db.trim() !== "") return db;
     return process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_MODEL ?? "auto";
+  }
+  /** Streaming upstream IDLE timeout (dashboard > env > 300s default). */
+  function effStreamIdleTimeoutMs(): number {
+    return resolveStreamIdleTimeoutMs(
+      store.getSetting("stream_idle_timeout_ms"),
+      process.env.LLMSWITCH_STREAM_IDLE_TIMEOUT_MS,
+    );
+  }
+  /** SSE heartbeat cadence; env override exists for tests/tuning. */
+  function effSseHeartbeatMs(): number {
+    const n = Number(process.env.LLMSWITCH_SSE_HEARTBEAT_MS);
+    return Number.isFinite(n) && n >= 10 ? Math.floor(n) : 15_000;
   }
   function effSafeguardsTimeoutMs(): number {
     return resolveClassifierTimeoutMs(
@@ -518,6 +532,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         bypassCache,
         onEvent,
         cacheNamespace: req.apiKey?.id ?? "",
+        ...(body.stream === true ? { timeoutMs: effStreamIdleTimeoutMs() } : {}),
       });
       routingLog.record({
         type: "routed",
@@ -530,6 +545,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
 
       if (result.stream) {
         beginSseResponse(res);
+        const stopHeartbeat = startSseHeartbeat(res, "openai", effSseHeartbeatMs());
         // Capture the final usage chunk when the upstream sends one
         // (OpenAI wire with stream_options.include_usage, Anthropic
         // message_delta, Gemini usageMetadata). When it sends none,
@@ -566,6 +582,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
           }
         }
+        stopHeartbeat();
         safeStreamWrite(res, "data: [DONE]\n\n");
         safeStreamEnd(res);
         const streamUsage: ResolvedStreamUsage = resolveStreamUsage({
@@ -726,6 +743,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       const result = await router.route(chatBody, {
         strategy,
         cacheNamespace: req.apiKey?.id ?? "",
+        ...(chatBody.stream === true ? { timeoutMs: effStreamIdleTimeoutMs() } : {}),
         ...(safeguardsRequest
           ? {
               safeguards: {
@@ -737,6 +755,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
       if (result.stream) {
         beginSseResponse(res);
+        const stopHeartbeat = startSseHeartbeat(res, "anthropic", effSseHeartbeatMs());
         const write = (type: string, data: unknown) =>
           safeStreamWrite(res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
         // message_start carries locally-estimated input tokens (documented
@@ -899,7 +918,6 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
                 (stopReason === "max_tokens" && i === ordered.length - 1),
             };
           });
-          let pingTimer: ReturnType<typeof setInterval> | undefined;
           try {
             safeguardResults = await evaluateSafeguards({
               request: safeguardsRequest,
@@ -909,26 +927,11 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
               keyId: req.apiKey?.id ?? null,
               strategy,
               nativeResults: nativeSafeguardResults,
-              onWait: () => {
-                if (!write("ping", { type: "ping" })) return;
-                pingTimer = setInterval(() => {
-                  // Client gone: stop pinging instead of writing to a
-                  // dead socket from a timer (uncaught-throw risk).
-                  if (!write("ping", { type: "ping" }) && pingTimer) {
-                    clearInterval(pingTimer);
-                    pingTimer = undefined;
-                  }
-                }, 15_000);
-                res.once("close", () => {
-                  if (pingTimer) clearInterval(pingTimer);
-                  pingTimer = undefined;
-                });
-              },
+              // Immediate ping; the stream heartbeat covers the wait.
+              onWait: () => write("ping", { type: "ping" }),
             });
           } catch {
             safeguardResults = unavailableResults(pending);
-          } finally {
-            if (pingTimer) clearInterval(pingTimer);
           }
         }
         const messageDelta: Record<string, unknown> = {
@@ -945,6 +948,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         };
         write("message_delta", messageDelta);
         write("message_stop", { type: "message_stop" });
+        stopHeartbeat();
         safeStreamEnd(res);
         const msgStreamLatency = Date.now() - started;
         const msgStreamCost = costUsd(
@@ -1115,10 +1119,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     });
     const strategy: StrategyName = effStrategy();
     try {
-      const result = await router.route(chatBody, { strategy, cacheNamespace: req.apiKey?.id ?? "" });
+      const result = await router.route(chatBody, {
+        strategy,
+        cacheNamespace: req.apiKey?.id ?? "",
+        ...(chatBody.stream === true ? { timeoutMs: effStreamIdleTimeoutMs() } : {}),
+      });
       if (result.stream) {
         const respId = `resp_${randomBytes(12).toString("hex")}`;
         beginSseResponse(res);
+        const stopHeartbeat = startSseHeartbeat(res, "responses", effSseHeartbeatMs());
         const write = (type: string, data: unknown) =>
           safeStreamWrite(res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
         write("response.created", { type: "response.created", response: { id: respId, object: "response", model } });
@@ -1165,6 +1174,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           toolArgsText: toolArgs.join(""),
           reasoningText,
         });
+        stopHeartbeat();
         write("response.completed", {
           type: "response.completed",
           response: {
@@ -1308,11 +1318,16 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           messages: [{ role: "user", content: promptText }],
           max_tokens: req.body?.max_tokens,
           temperature: req.body?.temperature,
+          stream: req.body?.stream === true,
         },
-        { strategy },
+        {
+          strategy,
+          ...(req.body?.stream === true ? { timeoutMs: effStreamIdleTimeoutMs() } : {}),
+        },
       );
       if (result.stream) {
         beginSseResponse(res);
+        const stopHeartbeat = startSseHeartbeat(res, "openai", effSseHeartbeatMs());
         let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
         let completionText = "";
         let reasoningText = "";
@@ -1350,6 +1365,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             `data: ${JSON.stringify({ id: c.id, object: "text_completion", created: c.created, model: result.model, choices: [{ text, index: 0, finish_reason: c.choices?.[0]?.finish_reason ?? null }] })}\n\n`,
           );
         }
+        stopHeartbeat();
         safeStreamWrite(res, "data: [DONE]\n\n");
         safeStreamEnd(res);
         const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
@@ -2386,6 +2402,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     usage_retention_days: z.number().int().min(0).max(3650).optional(),
     safeguards_classifier_model: z.string().max(200).nullable().optional(),
     safeguards_classifier_timeout_ms: z.number().int().min(1000).max(120000).nullable().optional(),
+    stream_idle_timeout_ms: z.number().int().min(30000).max(1800000).nullable().optional(),
   });
   function effectiveConfig() {
     const sStrategy = store.getSetting("strategy");
@@ -2443,6 +2460,14 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         source: store.getSetting("safeguards_classifier_timeout_ms")
           ? "db"
           : process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_TIMEOUT_MS
+            ? "env"
+            : "default",
+      },
+      stream_idle_timeout_ms: {
+        value: effStreamIdleTimeoutMs(),
+        source: store.getSetting("stream_idle_timeout_ms")?.trim()
+          ? "db"
+          : process.env.LLMSWITCH_STREAM_IDLE_TIMEOUT_MS
             ? "env"
             : "default",
       },
@@ -2553,6 +2578,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       store.setSetting(
         "safeguards_classifier_timeout_ms",
         b.safeguards_classifier_timeout_ms != null ? String(b.safeguards_classifier_timeout_ms) : "",
+      );
+    }
+    if (b.stream_idle_timeout_ms !== undefined) {
+      store.setSetting(
+        "stream_idle_timeout_ms",
+        b.stream_idle_timeout_ms != null ? String(b.stream_idle_timeout_ms) : "",
       );
     }
     store.audit("config.update", null, "dashboard settings updated");
