@@ -1,5 +1,15 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-08: **v0.1.4 live — Anthropic tool calling fixed.** `/v1/messages`
+> now forwards `tools` + `tool_choice` to the provider (previously dropped, so
+> the model replied "I don't have access to a get_weather tool") and streaming
+> emits proper `tool_use` blocks with `input_json_delta` and `stop_reason:
+> "tool_use"`; the Anthropic-native path forwards `tool_use` both ways,
+> `message_delta` reports real token counts (or omits usage), reasoning
+> content never leaks into visible text, and `/healthz` reports the real
+> version. Live-verified against the gateway on `nvidia:stepfun-ai/step-5-preview`
+> and `groq:openai/gpt-oss-120b` (non-stream + stream).
+>
 > UPDATE 2026-12-06: **v0.1.3 live — default port 6000 → 8080.** Port 6000 is
 > on Chromium's unsafe-ports list, so fresh users opening the dashboard in
 > desktop Chrome got a blank page (`ERR_UNSAFE_PORT`); the gateway now
