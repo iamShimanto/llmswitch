@@ -131,6 +131,7 @@ export class MitmProxy {
     const targetHost = new URL(provider.baseUrl).host;
 
     const server = createServer(async (clientReq: IncomingMessage, clientRes: ServerResponse) => {
+      clientRes.once("error", () => {}); // client disconnect must not crash the proxy
       const entry = this.newEntry(clientReq);
       const started = Date.now();
       try {
@@ -195,11 +196,15 @@ export class MitmProxy {
         clientRes.end(resBuf);
       } catch (err) {
         entry.error = err instanceof Error ? err.message : String(err);
-        if (!clientRes.headersSent) {
-          clientRes.writeHead(502, { "content-type": "application/json" });
-          clientRes.end(JSON.stringify({ error: `mitm upstream error: ${entry.error}` }));
-        } else {
-          clientRes.end();
+        try {
+          if (!clientRes.headersSent && !clientRes.writableEnded) {
+            clientRes.writeHead(502, { "content-type": "application/json" });
+            clientRes.end(JSON.stringify({ error: `mitm upstream error: ${entry.error}` }));
+          } else if (!clientRes.writableEnded) {
+            clientRes.end();
+          }
+        } catch {
+          /* client already gone */
         }
       } finally {
         entry.latencyMs = Date.now() - started;
