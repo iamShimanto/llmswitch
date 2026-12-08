@@ -142,7 +142,7 @@ connect from the same Providers page — see
 | Area | What it does |
 |---|---|
 | **Routing & fallback** | 256 providers (22 built-in + 234 catalog; Ollama/LM Studio auto-detected locally), 20 routing strategies, named combos (ordered provider chains with fallback), `auto` model. |
-| **APIs** | OpenAI-compatible chat, completions, responses, embeddings, images, audio, video, rerank, files, batches — plus Anthropic-compatible `/v1/messages`, search, web fetch, and MCP. |
+| **APIs** | OpenAI-compatible chat, completions, responses, embeddings, images, audio, video, rerank, files, batches — plus Anthropic-compatible `/v1/messages` (including Claude Code Auto Mode safeguards review), search, web fetch, and MCP. |
 | **Cost control** | Per-key budgets (warn or block), monthly forecasts, CSV export, live quota display. |
 | **Dashboard** | Providers, models, Playground (compare models side by side), Usage log, Routing explainer, Costs, API keys, audit logs — 48 pages. |
 | **Privacy** | Everything local: one SQLite file, no cloud account, no telemetry. PII redaction on by default. |

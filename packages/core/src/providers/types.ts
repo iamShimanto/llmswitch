@@ -170,4 +170,7 @@ export interface ChatCompletionResponse {
     finish_reason: string;
   }>;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  /** Claude Code safeguards verdicts from an Anthropic-wire upstream,
+   *  preserved verbatim for the /v1/messages ingress (validated there). */
+  safeguard_results?: unknown;
 }

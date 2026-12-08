@@ -17,6 +17,7 @@ import {
 } from "../translator/gemini.js";
 import { classifyError, classifyStatus, UpstreamError, summarizeUpstreamBody } from "../router/errors.js";
 import { parseQuotaHeaders, type QuotaInfo } from "../quota/telemetry.js";
+import type { SafeguardsForward } from "../safeguards/types.js";
 
 export interface ExecuteResult {
   response?: ChatCompletionResponse;
@@ -34,6 +35,9 @@ export interface ExecuteResult {
   /** true when usage tokens were locally estimated (web-chat executors),
    * not reported by the upstream — logged as usage_estimated=1. */
   usageEstimated?: boolean;
+  /** Safeguards verdicts an Anthropic-wire upstream returned itself
+   *  (non-streaming); streaming verdicts ride on the final chunk. */
+  safeguardResults?: unknown;
 }
 
 interface WireCall {
@@ -49,14 +53,24 @@ function buildWireCall(
   provider: ResolvedProvider,
   model: string,
   body: ChatCompletionRequest,
+  safeguards?: SafeguardsForward,
 ): WireCall {
   const stream = body.stream === true;
   switch (provider.wireFormat) {
     case "anthropic":
       return {
         url: `${provider.baseUrl}/v1/messages`,
-        headers: anthropicHeaders(provider.apiKey),
-        body: { ...toAnthropicRequest({ ...body, model }), stream },
+        headers: {
+          ...anthropicHeaders(provider.apiKey),
+          // The safeguards field and its anthropic-beta value travel as
+          // a pair, forwarded unchanged (Claude Code Auto Mode review).
+          ...(safeguards?.beta ? { "anthropic-beta": safeguards.beta } : {}),
+        },
+        body: {
+          ...toAnthropicRequest({ ...body, model }),
+          stream,
+          ...(safeguards ? { safeguards: safeguards.field } : {}),
+        },
         toOpenAI: (json) => fromAnthropicResponse(json, model),
         streamEvent: stream ? (d) => anthropicStreamEvent(d, model) : null,
       };
@@ -142,9 +156,18 @@ export async function executeProvider(
   body: ChatCompletionRequest,
   fetchFn: typeof fetch = fetch,
   timeoutMs = 120_000,
+  safeguards?: SafeguardsForward,
 ): Promise<ExecuteResult> {
   const started = Date.now();
-  const wire = buildWireCall(provider, model, body);
+  // Safeguards are forwarded ONLY on the Anthropic wire; OpenAI-wire
+  // upstreams would reject or ignore the field (the gateway classifier
+  // evaluates those instead).
+  const wire = buildWireCall(
+    provider,
+    model,
+    body,
+    provider.wireFormat === "anthropic" ? safeguards : undefined,
+  );
   // Dashboard Param Filters: strip provider-rejected params (e.g. NVIDIA
   // NIM rejects `thinking`) from the outgoing payload.
   if (provider.blockedParams?.length && wire.body && typeof wire.body === "object") {
@@ -208,5 +231,15 @@ export async function executeProvider(
   clearTimeout(timer);
   const json = (await res.json().catch(() => null)) as any;
   if (!json) throw new UpstreamError("server_error", res.status, "invalid JSON from upstream");
-  return { response: wire.toOpenAI(json), providerId: provider.id, model, latencyMs, quota };
+  const response = wire.toOpenAI(json);
+  return {
+    response,
+    providerId: provider.id,
+    model,
+    latencyMs,
+    quota,
+    ...(response.safeguard_results !== undefined
+      ? { safeguardResults: response.safeguard_results }
+      : {}),
+  };
 }
