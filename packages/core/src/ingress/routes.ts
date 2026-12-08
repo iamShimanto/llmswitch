@@ -26,7 +26,7 @@ import {
 } from "../oauth/museCodeDevice.js";
 import { SkillRegistry } from "../skills/index.js";
 import { runCombo, validateCombo, validateAnyCombo, type Combo } from "../combos/index.js";
-import { anthropicHeaders, fromAnthropicRequest, toAnthropicResponse } from "../translator/anthropic.js";
+import { anthropicHeaders, fromAnthropicRequest, toAnthropicResponse, toAnthropicStopReason } from "../translator/anthropic.js";
 import { WEBCHAT_PROVIDER_IDS, WEBCHAT_IMAGE_PROVIDER_IDS, executeWebChatImage } from "../executor/webchat.js";
 import { executeDuckDuckGoImage } from "../executor/duckduckgo.js";
 import { executeAntigravityImageEdit } from "../executor/antigravity.js";
@@ -43,6 +43,7 @@ import { isVisionNotSupported, UpstreamError } from "../router/errors.js";
 import type { AppConfig } from "../config.js";
 import { contentText, type ResolvedProvider } from "../providers/types.js";
 import { createRouter, type Router } from "../router/index.js";
+import { getCoreVersion } from "../version.js";
 import { isStrategyName, type StrategyName } from "../router/strategies.js";
 import type { Store } from "../store/db.js";
 import { registerMitmRoutes } from "../mitm/routes.js";
@@ -148,7 +149,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   }
 
   app.get("/healthz", (_req: Request, res: Response) => {
-    res.json({ status: "ok", version: "0.1.0", providers: providers.map((p) => p.id) });
+    res.json({ status: "ok", version: getCoreVersion(), providers: providers.map((p) => p.id) });
   });
 
   // OpenAI-compatible model list
@@ -427,22 +428,113 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           },
         });
         write("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-        let outChunks = 0;
+        // Content-block bookkeeping: text starts at index 0; each tool_use
+        // takes 1+idx. A text delta arriving after a tool block started
+        // (OpenAI never does this, but a non-conformant upstream might)
+        // opens a fresh text block instead of writing to a stopped one.
+        let textIndex = 0;
+        let textOpen = true;
+        let nextIndex = 1;
+        const stopped = new Set<number>();
+        const stopBlock = (index: number) => {
+          if (stopped.has(index)) return;
+          stopped.add(index);
+          write("content_block_stop", { type: "content_block_stop", index });
+        };
+        const toolBlocks = new Map<number, { id: string; name: string }>();
+        let stopReason = "end_turn";
+        let sawFinish = false;
+        let streamUsage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
         for await (const chunk of result.stream) {
-          const delta = (chunk as { choices?: Array<{ delta?: { content?: string } }> }).choices?.[0]?.delta?.content ?? "";
-          if (delta) {
-            outChunks++;
-            write("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: delta } });
+          const c = chunk as {
+            usage?: { prompt_tokens?: number; completion_tokens?: number };
+            choices?: Array<{
+              delta?: {
+                content?: string;
+                reasoning_content?: string;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
+              };
+              finish_reason?: string | null;
+            }>;
+          };
+          // Usage rides on a final chunk when the upstream sends it
+          // (cached replays do; live OpenAI streams only with
+          // stream_options.include_usage). Never invent token counts.
+          if (c.usage && typeof c.usage === "object") streamUsage = c.usage;
+          const choice = c.choices?.[0];
+          if (!choice) continue;
+          const delta = choice.delta;
+          // NOTE: delta.reasoning_content is deliberately ignored here —
+          // reasoning must never leak into a visible text block.
+          if (delta?.content) {
+            if (!textOpen) {
+              textIndex = nextIndex++;
+              write("content_block_start", { type: "content_block_start", index: textIndex, content_block: { type: "text", text: "" } });
+              textOpen = true;
+            }
+            write("content_block_delta", { type: "content_block_delta", index: textIndex, delta: { type: "text_delta", text: delta.content } });
+          }
+          for (const tc of delta?.tool_calls ?? []) {
+            const idx = typeof tc.index === "number" ? tc.index : 0;
+            if (!toolBlocks.has(idx)) {
+              if (textOpen) {
+                stopBlock(textIndex);
+                textOpen = false;
+              }
+              const id = tc.id ?? `toolu_${Date.now()}_${idx}`;
+              const name = tc.function?.name ?? "";
+              toolBlocks.set(idx, { id, name });
+              nextIndex = Math.max(nextIndex, 2 + idx);
+              write("content_block_start", {
+                type: "content_block_start",
+                index: 1 + idx,
+                content_block: { type: "tool_use", id, name, input: {} },
+              });
+            }
+            const args = tc.function?.arguments;
+            if (args) {
+              write("content_block_delta", {
+                type: "content_block_delta",
+                index: 1 + idx,
+                delta: { type: "input_json_delta", partial_json: args },
+              });
+            }
+          }
+          // First terminal reason wins: Anthropic-native translators emit
+          // finish on message_delta AND a bare message_stop — the second
+          // must not overwrite tool_use with end_turn.
+          if (choice.finish_reason && !sawFinish) {
+            sawFinish = true;
+            stopReason = toAnthropicStopReason(choice.finish_reason);
           }
         }
-        write("content_block_stop", { type: "content_block_stop", index: 0 });
-        write("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: outChunks } });
+        // Close every block in index order (text may have reopened after tools).
+        const allIndices = [...toolBlocks.keys()].map((i) => 1 + i);
+        allIndices.push(textIndex);
+        for (const index of [...new Set(allIndices)].sort((a, b) => a - b)) stopBlock(index);
+        const messageDelta: Record<string, unknown> = {
+          type: "message_delta",
+          delta: { stop_reason: stopReason, stop_sequence: null },
+        };
+        if (streamUsage) {
+          messageDelta.usage = {
+            input_tokens: streamUsage.prompt_tokens ?? 0,
+            output_tokens: streamUsage.completion_tokens ?? 0,
+          };
+        }
+        write("message_delta", messageDelta);
         write("message_stop", { type: "message_stop" });
         res.end();
         store.logUsage({
           keyId: req.apiKey?.id ?? null, provider: result.providerId, model: result.model,
           accountId: result.accountId ?? null,
-          promptTokens: 0, completionTokens: outChunks, latencyMs: result.latencyMs, status: "ok", costUsd: 0,
+          promptTokens: streamUsage?.prompt_tokens ?? 0,
+          completionTokens: streamUsage?.completion_tokens ?? 0,
+          latencyMs: result.latencyMs, status: "ok", costUsd: 0,
         });
         return;
       }
@@ -1567,7 +1659,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       ep("Utility & Management", "List Models", "/v1/models", allModels.length + combos + 1),
     ];
     res.json({
-      version: "0.1.0",
+      version: getCoreVersion(),
       port: config.port,
       totalModels: allModels.length + combos + 1,
       endpointCount: endpoints.length,

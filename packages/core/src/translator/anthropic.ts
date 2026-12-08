@@ -5,9 +5,45 @@ import {
   type ChatCompletionResponse,
   type ChatMessage,
   type ImageContentPart,
+  type ToolDef,
 } from "../providers/types.js";
+import { parseEmulatedToolCall } from "../tools/emulation.js";
 
 /** Anthropic Messages API translator (→ wire format → OpenAI shape). */
+
+/** OpenAI tool definitions → Anthropic tool definitions (claude: wire). */
+function toAnthropicTools(tools: ToolDef[] | undefined): { tools?: Array<Record<string, unknown>> } {
+  if (!tools || tools.length === 0) return {};
+  const defs = tools
+    .filter((t) => typeof t?.function?.name === "string" && t.function.name.length > 0)
+    .map((t) => ({
+      name: t.function.name,
+      ...(typeof t.function.description === "string" ? { description: t.function.description } : {}),
+      input_schema:
+        t.function.parameters && typeof t.function.parameters === "object"
+          ? (t.function.parameters as Record<string, unknown>)
+          : { type: "object" },
+    }));
+  return defs.length > 0 ? { tools: defs } : {};
+}
+
+/** OpenAI tool_choice → Anthropic tool_choice. */
+function toAnthropicToolChoice(choice: unknown): { tool_choice?: Record<string, unknown> } {
+  if (typeof choice === "string") {
+    if (choice === "auto") return { tool_choice: { type: "auto" } };
+    if (choice === "none") return { tool_choice: { type: "none" } };
+    if (choice === "required") return { tool_choice: { type: "any" } };
+    return {};
+  }
+  if (choice && typeof choice === "object") {
+    const c = choice as Record<string, unknown>;
+    const fn = c.function as Record<string, unknown> | undefined;
+    if (c.type === "function" && typeof fn?.name === "string") {
+      return { tool_choice: { type: "tool", name: fn.name } };
+    }
+  }
+  return {};
+}
 
 export function toAnthropicRequest(body: ChatCompletionRequest): Record<string, unknown> {
   // Rich requests (image parts, tool calls, tool results) take the block
@@ -15,7 +51,10 @@ export function toAnthropicRequest(body: ChatCompletionRequest): Record<string, 
   const rich = body.messages.some(
     (m) => Array.isArray(m.content) || m.role === "tool" || (m.tool_calls?.length ?? 0) > 0,
   );
-  return rich ? toAnthropicRequestRich(body) : toAnthropicRequestText(body);
+  const out = rich ? toAnthropicRequestRich(body) : toAnthropicRequestText(body);
+  // Tool definitions ride on the request itself (not the messages) — both
+  // paths must forward them, or a claude: provider never sees the tools.
+  return { ...out, ...toAnthropicTools(body.tools), ...toAnthropicToolChoice(body.tool_choice) };
 }
 
 /** Legacy plain-text conversion (unchanged behaviour for string content). */
@@ -156,16 +195,51 @@ function toAnthropicRequestRich(body: ChatCompletionRequest): Record<string, unk
   };
 }
 
+/** Anthropic stop_reason → OpenAI finish_reason. */
+function fromAnthropicStopReason(stop: unknown): string {
+  switch (stop) {
+    case "tool_use":
+      return "tool_calls";
+    case "max_tokens":
+      return "length";
+    case "refusal":
+      return "content_filter";
+    case "end_turn":
+    case "stop_sequence":
+    default:
+      return "stop";
+  }
+}
+
 export function fromAnthropicResponse(json: any, model: string): ChatCompletionResponse {
   const text = (json.content ?? [])
     .filter((b: any) => b.type === "text")
     .map((b: any) => b.text ?? "")
     .join("");
+  const toolCalls = (json.content ?? [])
+    .filter((b: any) => b?.type === "tool_use")
+    .map((b: any) => ({
+      id:
+        typeof b.id === "string" && b.id.length > 0
+          ? b.id
+          : `call_${Math.random().toString(36).slice(2, 10)}`,
+      type: "function" as const,
+      function: { name: String(b.name ?? ""), arguments: JSON.stringify(b.input ?? {}) },
+    }))
+    .filter((tc: { function: { name: string } }) => tc.function.name.length > 0);
   return {
     id: json.id ?? `chatcmpl-${Date.now()}`,
     model,
     choices: [
-      { index: 0, message: { role: "assistant", content: text }, finish_reason: json.stop_reason ?? "stop" },
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: text,
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        },
+        finish_reason: fromAnthropicStopReason(json.stop_reason),
+      },
     ],
     usage: {
       prompt_tokens: json.usage?.input_tokens ?? 0,
@@ -173,6 +247,11 @@ export function fromAnthropicResponse(json: any, model: string): ChatCompletionR
       total_tokens: (json.usage?.input_tokens ?? 0) + (json.usage?.output_tokens ?? 0),
     },
   };
+}
+
+/** Anthropic content-block index → OpenAI tool_calls index (text is block 0). */
+function anthropicToolIndex(data: any): number {
+  return Math.max(0, (typeof data?.index === "number" ? data.index : 1) - 1);
 }
 
 /** Convert one Anthropic SSE data payload to an OpenAI chunk (or null to skip). */
@@ -184,11 +263,63 @@ export function anthropicStreamEvent(data: any, model: string): Record<string, u
       choices: [{ index: 0, delta: { content: data.delta.text ?? "" }, finish_reason: null }],
     };
   }
-  if (data.type === "message_stop") {
+  if (data.type === "content_block_start" && data.content_block?.type === "tool_use") {
+    const idx = anthropicToolIndex(data);
     return {
       id: `chatcmpl-${Date.now()}`,
       model,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: idx,
+                id:
+                  typeof data.content_block.id === "string" && data.content_block.id.length > 0
+                    ? data.content_block.id
+                    : `call_${Date.now()}_${idx}`,
+                type: "function",
+                function: { name: data.content_block.name ?? "", arguments: "" },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    };
+  }
+  if (data.type === "content_block_delta" && data.delta?.type === "input_json_delta") {
+    const idx = anthropicToolIndex(data);
+    return {
+      id: `chatcmpl-${Date.now()}`,
+      model,
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [{ index: idx, function: { arguments: data.delta.partial_json ?? "" } }],
+          },
+          finish_reason: null,
+        },
+      ],
+    };
+  }
+  if (data.type === "message_delta" && typeof data.delta?.stop_reason === "string") {
+    return {
+      id: `chatcmpl-${Date.now()}`,
+      model,
+      choices: [{ index: 0, delta: {}, finish_reason: fromAnthropicStopReason(data.delta.stop_reason) }],
+    };
+  }
+  if (data.type === "message_stop") {
+    // Terminal marker only — the finish already rode on message_delta.
+    // Emitting a second finish_reason here would overwrite "tool_calls"
+    // with "stop" in tapStream's last-wins assembly.
+    return {
+      id: `chatcmpl-${Date.now()}`,
+      model,
+      choices: [{ index: 0, delta: {}, finish_reason: null }],
     };
   }
   return null;
@@ -200,6 +331,40 @@ export function anthropicHeaders(apiKey: string): Record<string, string> {
     "anthropic-version": "2023-06-01",
     "content-type": "application/json",
   };
+}
+
+/** Anthropic tool definitions → OpenAI tool definitions. */
+function toOpenAITools(tools: unknown): { tools?: ToolDef[] } {
+  if (!Array.isArray(tools)) return {};
+  const defs = tools
+    .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
+    .map((t) => {
+      const name = typeof t.name === "string" ? t.name : "";
+      if (!name) return null;
+      return {
+        type: "function" as const,
+        function: {
+          name,
+          ...(typeof t.description === "string" ? { description: t.description } : {}),
+          ...(t.input_schema !== undefined ? { parameters: t.input_schema } : {}),
+        },
+      } satisfies ToolDef;
+    })
+    .filter((d): d is ToolDef => d !== null);
+  return defs.length > 0 ? { tools: defs } : {};
+}
+
+/** Anthropic tool_choice → OpenAI tool_choice. */
+function toOpenAIToolChoice(choice: unknown): { tool_choice?: unknown } {
+  if (!choice || typeof choice !== "object") return {};
+  const c = choice as Record<string, unknown>;
+  if (c.type === "auto") return { tool_choice: "auto" };
+  if (c.type === "any") return { tool_choice: "required" };
+  if (c.type === "none") return { tool_choice: "none" };
+  if (c.type === "tool" && typeof c.name === "string") {
+    return { tool_choice: { type: "function", function: { name: c.name } } };
+  }
+  return {};
 }
 
 /** Convert an Anthropic Messages API request (ingress) to an OpenAI chat request. */
@@ -299,6 +464,8 @@ export function fromAnthropicRequest(body: any): ChatCompletionRequest {
     ...(body?.max_tokens ? { max_tokens: body.max_tokens } : {}),
     ...(body?.temperature !== undefined ? { temperature: body.temperature } : {}),
     ...(body?.stream ? { stream: true } : {}),
+    ...toOpenAITools(body?.tools),
+    ...toOpenAIToolChoice(body?.tool_choice),
   };
 }
 
@@ -327,10 +494,27 @@ function safeJsonParse(s: unknown): Record<string, unknown> {
 /** Convert an OpenAI chat response to an Anthropic Messages response (ingress). */
 export function toAnthropicResponse(resp: ChatCompletionResponse, model: string): Record<string, unknown> {
   const choice = resp.choices?.[0];
-  const content: Array<Record<string, unknown>> = [];
   const text = choice?.message?.content ?? "";
-  if (text) content.push({ type: "text", text });
-  for (const tc of choice?.message?.tool_calls ?? []) {
+  let toolCalls = choice?.message?.tool_calls ?? [];
+  let stopReason = toAnthropicStopReason(choice?.finish_reason);
+  // Last-resort fallback: some OpenAI-compatible upstreams report
+  // finish_reason "tool_calls" but put the call in the text (a ```tool_call
+  // JSON block) instead of native tool_calls. Parse it rather than leaking
+  // the raw block to the client as visible text.
+  let parsedFallback = false;
+  if (toolCalls.length === 0 && choice?.finish_reason === "tool_calls") {
+    const emulated = parseEmulatedToolCall(text);
+    if (emulated) {
+      toolCalls = [emulated];
+      parsedFallback = true;
+    } else {
+      // Nothing actionable: don't claim tool_use with no tool_use block.
+      stopReason = "end_turn";
+    }
+  }
+  const content: Array<Record<string, unknown>> = [];
+  if (text && !parsedFallback) content.push({ type: "text", text });
+  for (const tc of toolCalls) {
     content.push({
       type: "tool_use",
       id: tc.id ?? `toolu_${Date.now()}`,
@@ -345,7 +529,7 @@ export function toAnthropicResponse(resp: ChatCompletionResponse, model: string)
     role: "assistant",
     model: resp.model ?? model,
     content,
-    stop_reason: toAnthropicStopReason(choice?.finish_reason),
+    stop_reason: stopReason,
     stop_sequence: null,
     usage: {
       input_tokens: resp.usage?.prompt_tokens ?? 0,
