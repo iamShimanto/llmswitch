@@ -1,5 +1,14 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-08: **v0.1.8 — mid-stream failures can no longer crash
+> the gateway.** If an upstream stream throws after SSE headers were sent,
+> route catches used to call `res.status().json()`, throwing
+> `ERR_HTTP_HEADERS_SENT` and killing the process (clients saw
+> `ECONNRESET`). Streaming routes now terminate with a protocol-shaped
+> SSE error frame (Anthropic `event: error`; OpenAI error frame +
+> `[DONE]`) and keep serving; safeguards ping/live/batch writes are
+> disconnect-safe.
+>
 > UPDATE 2026-12-08: **v0.1.7 — Claude Code Auto Mode safeguards.**
 > `/v1/messages` now answers Claude Code's server-side safety review:
 > the `safeguards` field + `anthropic-beta` pair is forwarded unchanged

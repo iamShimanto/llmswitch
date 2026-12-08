@@ -52,6 +52,7 @@ export function attachWs(httpServer: HttpServer, deps: WsDeps): WebSocketServer 
     const header = req.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : key.trim();
     if (!token) {
+      socket.once("error", () => {});
       socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
       socket.destroy();
       return;
@@ -63,6 +64,7 @@ export function attachWs(httpServer: HttpServer, deps: WsDeps): WebSocketServer 
       record = null;
     }
     if (!record) {
+      socket.once("error", () => {});
       socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
       socket.destroy();
       return;

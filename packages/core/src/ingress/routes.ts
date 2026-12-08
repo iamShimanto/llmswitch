@@ -2,6 +2,13 @@ import express, { type Request, type Response, type Express } from "express";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { chatToResponses, responsesToChat } from "./responses.js";
+import {
+  beginSseResponse,
+  safeStreamEnd,
+  safeStreamWrite,
+  sendTerminalRouteError,
+  terminalErrorMiddleware,
+} from "./streamResponse.js";
 import { fetchPageText, mapSiteLinks, webSearch } from "../search/index.js";
 import { RoutingEventLog } from "../router/events.js";
 import { antigravityAccountQuotas } from "../quota/antigravityQuota.js";
@@ -522,11 +529,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
 
       if (result.stream) {
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-        });
+        beginSseResponse(res);
         // Capture the final usage chunk when the upstream sends one
         // (OpenAI wire with stream_options.include_usage, Anthropic
         // message_delta, Gemini usageMetadata). When it sends none,
@@ -538,7 +541,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         let reasoningText = "";
         const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
-          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+          safeStreamWrite(res, `data: ${JSON.stringify(chunk)}\n\n`);
           const c = chunk as {
             usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown };
             choices?: Array<{
@@ -563,8 +566,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
           }
         }
-        res.write("data: [DONE]\n\n");
-        res.end();
+        safeStreamWrite(res, "data: [DONE]\n\n");
+        safeStreamEnd(res);
         const streamUsage: ResolvedStreamUsage = resolveStreamUsage({
           upstream: upstreamUsage,
           promptEstimate: estimatePromptTokens(body.messages, body.tools),
@@ -679,9 +682,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
         fullBody: body,
       });
-      res
-        .status(status)
-        .json({ error: { message, type: vision ? "vision_not_supported" : "upstream_error" } });
+      sendTerminalRouteError(res, {
+        status,
+        body: { error: { message, type: vision ? "vision_not_supported" : "upstream_error" } },
+        streamFormat: "openai",
+        message,
+        errorType: vision ? "vision_not_supported" : "upstream_error",
+      });
     }
   });
 
@@ -729,13 +736,9 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           : {}),
       });
       if (result.stream) {
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-        });
+        beginSseResponse(res);
         const write = (type: string, data: unknown) =>
-          res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+          safeStreamWrite(res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
         // message_start carries locally-estimated input tokens (documented
         // as an estimate): the real input count only arrives with the
         // final message_delta, if the upstream sends one. Zeros here
@@ -907,8 +910,19 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
               strategy,
               nativeResults: nativeSafeguardResults,
               onWait: () => {
-                write("ping", { type: "ping" });
-                pingTimer = setInterval(() => write("ping", { type: "ping" }), 15_000);
+                if (!write("ping", { type: "ping" })) return;
+                pingTimer = setInterval(() => {
+                  // Client gone: stop pinging instead of writing to a
+                  // dead socket from a timer (uncaught-throw risk).
+                  if (!write("ping", { type: "ping" }) && pingTimer) {
+                    clearInterval(pingTimer);
+                    pingTimer = undefined;
+                  }
+                }, 15_000);
+                res.once("close", () => {
+                  if (pingTimer) clearInterval(pingTimer);
+                  pingTimer = undefined;
+                });
               },
             });
           } catch {
@@ -931,7 +945,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         };
         write("message_delta", messageDelta);
         write("message_stop", { type: "message_stop" });
-        res.end();
+        safeStreamEnd(res);
         const msgStreamLatency = Date.now() - started;
         const msgStreamCost = costUsd(
           result.providerId,
@@ -1068,9 +1082,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
         fullBody: chatBody,
       });
-      res
-        .status(status)
-        .json({ type: "error", error: { type: vision ? "invalid_request_error" : "api_error", message } });
+      sendTerminalRouteError(res, {
+        status,
+        body: { type: "error", error: { type: vision ? "invalid_request_error" : "api_error", message } },
+        streamFormat: "anthropic",
+        message,
+        errorType: vision ? "invalid_request_error" : "api_error",
+      });
     }
   });
 
@@ -1100,13 +1118,9 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       const result = await router.route(chatBody, { strategy, cacheNamespace: req.apiKey?.id ?? "" });
       if (result.stream) {
         const respId = `resp_${randomBytes(12).toString("hex")}`;
-        res.writeHead(200, {
-          "content-type": "text/event-stream",
-          "cache-control": "no-cache",
-          connection: "keep-alive",
-        });
+        beginSseResponse(res);
         const write = (type: string, data: unknown) =>
-          res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+          safeStreamWrite(res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
         write("response.created", { type: "response.created", response: { id: respId, object: "response", model } });
         let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
         let completionText = "";
@@ -1162,7 +1176,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             },
           },
         });
-        res.end();
+        safeStreamEnd(res);
         const respStreamLatency = Date.now() - started;
         const respStreamCost = costUsd(
           result.providerId, result.model, resolvedUsage.promptTokens, resolvedUsage.completionTokens,
@@ -1260,7 +1274,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
         fullBody: chatBody,
       });
-      res.status(status).json({ error: { message, type: "upstream_error" } });
+      sendTerminalRouteError(res, {
+        status,
+        body: { error: { message, type: "upstream_error" } },
+        streamFormat: "responses",
+        message,
+        errorType: "upstream_error",
+      });
     }
   });
 
@@ -1292,7 +1312,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         { strategy },
       );
       if (result.stream) {
-        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        beginSseResponse(res);
         let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
         let completionText = "";
         let reasoningText = "";
@@ -1325,12 +1345,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
           }
           const text = delta?.content ?? "";
-          res.write(
+          safeStreamWrite(
+            res,
             `data: ${JSON.stringify({ id: c.id, object: "text_completion", created: c.created, model: result.model, choices: [{ text, index: 0, finish_reason: c.choices?.[0]?.finish_reason ?? null }] })}\n\n`,
           );
         }
-        res.write("data: [DONE]\n\n");
-        res.end();
+        safeStreamWrite(res, "data: [DONE]\n\n");
+        safeStreamEnd(res);
         const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
           upstream: upstreamUsage,
           promptEstimate: estimatePromptTokens([{ role: "user", content: promptText }]),
@@ -1446,7 +1467,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
         fullBody: { model, messages: [{ role: "user", content: promptText }] },
       });
-      res.status(/no providers connected/.test(message) ? 503 : 502).json({ error: { message, type: "upstream_error" } });
+      sendTerminalRouteError(res, {
+        status: /no providers connected/.test(message) ? 503 : 502,
+        body: { error: { message, type: "upstream_error" } },
+        streamFormat: "openai",
+        message,
+        errorType: "upstream_error",
+      });
     }
   });
 
@@ -1649,7 +1676,13 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logMediaAttempt(req, { provider: p.id, model: modelStr, path: upstreamPath, status: "error", latencyMs: Date.now() - started, preview: message, fullBody: forwardBody });
-      res.status(502).json({ error: { message, type: "upstream_error" } });
+      sendTerminalRouteError(res, {
+        status: 502,
+        body: { error: { message, type: "upstream_error" } },
+        streamFormat: "openai",
+        message,
+        errorType: "upstream_error",
+      });
     }
   }
 
@@ -1883,6 +1916,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         res.send(buf);
         return;
       } catch {
+        // If a response already started, never try the next candidate —
+        // a second send would throw ERR_HTTP_HEADERS_SENT.
+        if (res.headersSent || res.writableEnded) {
+          safeStreamEnd(res);
+          return;
+        }
         continue; // network failure on this candidate — try the next
       }
     }
@@ -1949,19 +1988,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     const p = mediaProviderOr503(res);
     if (!p) return;
     const id = encodeURIComponent(req.params.id);
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-    });
+    beginSseResponse(res);
     const terminal = new Set(["completed", "failed", "cancelled", "expired"]);
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
       clearInterval(timer);
-      res.write("data: [DONE]\n\n");
-      res.end();
+      safeStreamWrite(res, "data: [DONE]\n\n");
+      safeStreamEnd(res);
     };
     const poll = async (): Promise<void> => {
       try {
@@ -1971,10 +2006,10 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         });
         const json = (await upstream.json()) as Record<string, unknown>;
         const status = typeof json.status === "string" ? json.status : "unknown";
-        res.write(`data: ${JSON.stringify({ id: json.id ?? req.params.id, status, request_counts: json.request_counts ?? null })}\n\n`);
+        safeStreamWrite(res, `data: ${JSON.stringify({ id: json.id ?? req.params.id, status, request_counts: json.request_counts ?? null })}\n\n`);
         if (terminal.has(status)) finish();
       } catch (err) {
-        res.write(`data: ${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n\n`);
+        safeStreamWrite(res, `data: ${JSON.stringify({ error: err instanceof Error ? err.message : String(err) })}\n\n`);
         finish();
       }
     };
@@ -3771,15 +3806,9 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   // Live request monitoring (SSE): snapshot + every new inspector entry and
   // routing event as it happens. The dashboard's Live page consumes this.
   app.get("/api/live", (req: Request, res: Response) => {
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-    });
-    const send = (event: string, data: unknown) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    };
+    beginSseResponse(res, { "x-accel-buffering": "no" });
+    const send = (event: string, data: unknown) =>
+      safeStreamWrite(res, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     send("snapshot", { entries: inspector.list(50), routing: routingLog.recent(20) });
     const sendStats = () => {
       try {
@@ -3792,13 +3821,20 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     const statsTimer = setInterval(sendStats, 5_000);
     const unsubEntry = inspector.subscribe((entry) => send("request", entry));
     const unsubRouting = routingLog.subscribe((event) => send("routing", event));
-    const heartbeat = setInterval(() => res.write(": ping\n\n"), 20_000);
-    req.on("close", () => {
+    let liveClosed = false;
+    const cleanupLive = () => {
+      if (liveClosed) return;
+      liveClosed = true;
       clearInterval(heartbeat);
       clearInterval(statsTimer);
       unsubEntry();
       unsubRouting();
-    });
+    };
+    const heartbeat = setInterval(() => {
+      if (!safeStreamWrite(res, ": ping\n\n")) cleanupLive();
+    }, 20_000);
+    req.on("close", cleanupLive);
+    res.on("close", cleanupLive);
   });
 
   app.get("/api/inspector/:id", (req: Request, res: Response) => {
@@ -4513,4 +4549,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       res.status(502).json({ error: { message: (e as Error).message, type: "upstream_error" } });
     }
   });
+
+  // Last resort: an error reaching here after headers were sent must end
+  // the response, never attempt a second one (ERR_HTTP_HEADERS_SENT).
+  app.use(terminalErrorMiddleware);
 }
