@@ -29,6 +29,21 @@ let stub: ChildProcess;
 let stubLog = "";
 let stubPort = 0;
 
+/**
+ * Child-process stdout arrives asynchronously — on a loaded CI runner the
+ * pipe 'data' event can lag the test's assertions even after the response
+ * was fully consumed. Poll for the expected line instead of asserting
+ * immediately (same pattern as the "listening on" wait in beforeAll).
+ */
+async function waitForLog(substr: string, timeoutMs = 5000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!stubLog.includes(substr)) {
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+}
+
 beforeAll(async () => {
   stubPort = await freePort();
   stub = spawn(process.execPath, [STUB, String(stubPort)], { stdio: ["ignore", "pipe", "pipe"] });
@@ -88,7 +103,7 @@ describe("anthropic tools end-to-end via stub upstream", () => {
     const result = await router.route(chatBody, { strategy: "priority", bypassCache: true });
     expect(result.response).toBeDefined();
     // The stub logged the tools it received — proof they were forwarded.
-    expect(stubLog).toContain('"name":"get_weather"');
+    expect(await waitForLog('"name":"get_weather"')).toBe(true);
     expect(stubLog).toContain('tool_choice: {"type":"function","function":{"name":"get_weather"}}');
     const anthropic = toAnthropicResponse(result.response!, "stub:stub-gpt") as any;
     expect(anthropic.stop_reason).toBe("tool_use");
@@ -115,7 +130,7 @@ describe("anthropic tools end-to-end via stub upstream", () => {
       for (const tc of c.choices?.[0]?.delta?.tool_calls ?? []) toolDeltas.push(tc);
       if (c.choices?.[0]?.finish_reason) finish = c.choices[0].finish_reason;
     }
-    expect(stubLog).toContain('"name":"get_weather"');
+    expect(await waitForLog('"name":"get_weather"')).toBe(true);
     expect(finish).toBe("tool_calls");
     // First delta carries id+name, later ones only argument fragments.
     expect(toolDeltas[0].id).toBe("call_stub_1");
