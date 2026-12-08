@@ -1,5 +1,27 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-08: **v0.1.6 live — logging can no longer crash the gateway.**
+> A `SQLITE_BUSY` ("database is locked") from `Store.logUsage` used to escape
+> and kill the whole gateway process (proven live during the v0.1.5 probe,
+> when a second SQLite connection held a lock); the store now sets
+> `PRAGMA busy_timeout = 5000` so a transient lock waits instead of failing
+> instantly, and `logUsage` never throws — a failed row is dropped and
+> reported on stderr while traffic keeps flowing. The v0.1.5 live stream
+> proof was re-run API-only (no direct DB reads) and passed: streamed calls
+> log real tokens.
+>
+> UPDATE 2026-12-08: **v0.1.5 live — usage/analytics tracking fixed.** Streamed
+> responses now log real tokens (OpenAI streams request `include_usage`, and
+> when upstream sends no usage chunk the gateway counts locally instead of
+> logging 0/0 — previously 90.6% of rows had prompt_tokens 0); Anthropic
+> streams forward real `message_delta` usage; new `reasoning_tokens`,
+> `cached`, `requested_model`, `error_kind` and `usage_estimated` columns;
+> error rows carry the real provider/model/latency; every terminal path logs
+> (including `/v1/messages`, now visible in Live); the Overview headline
+> uses all-rows totals (true error rate, no longer hiding the `-` rows); and
+> "today" is the UTC day everywhere, with every window labelled. Pre-fix
+> rows stay 0 by design — those tokens were never captured.
+>
 > UPDATE 2026-12-08: **v0.1.4 live — Anthropic tool calling fixed.** `/v1/messages`
 > now forwards `tools` + `tool_choice` to the provider (previously dropped, so
 > the model replied "I don't have access to a get_weather tool") and streaming
