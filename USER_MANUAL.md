@@ -307,6 +307,40 @@ or a combo.
 particular provider. If a request failed, the log row carries the provider's
 own error — a Test failure never hides behind another provider's error.
 
+### Usage numbers — what they mean (v0.1.5)
+
+- **Tokens are real when the upstream reports them.** Streamed responses
+  ask the upstream for a final usage chunk (`stream_options.include_usage`
+  on OpenAI-wire streams; `message_delta` usage on Anthropic streams).
+  When an upstream sends no usage — many NVIDIA streams don't — the
+  gateway counts locally instead of logging 0/0: roughly **4 characters
+  per token, plus 4 tokens of framing per message**; tool definitions count
+  toward the prompt, tool-call arguments and reasoning text toward the
+  completion. Such rows are flagged as estimates in the log
+  (`usage_estimated`), so an estimate is never mistaken for a reported
+  count. Web-chat providers (DuckDuckGo, Kiro, Prompt.ql, ChatGPT/Gemini
+  web) never report tokens, so their rows are always estimates.
+- **Reasoning tokens** are stored separately when the upstream reports
+  `completion_tokens_details.reasoning_tokens`; otherwise they are
+  estimated from the streamed reasoning text. Reasoning text itself is
+  never stored or shown anywhere.
+- **Pre-v0.1.5 rows are permanently 0.** Streamed calls before this
+  release never captured tokens, and the tokens were never recorded
+  anywhere — they cannot be backfilled. Old rows keep 0 by design; only
+  new traffic carries real numbers.
+- **Cached vs live.** Cache hits are logged with the real (tiny) latency
+  and flagged `cached`; the dashboard splits cached/live counts on
+  Analytics and Usage.
+- **"Today" is the UTC day** on every page (Live, Overview, Analytics).
+  Analytics ranges are labelled: 1D is a rolling 24 hours, 7D/30D/90D are
+  UTC calendar days, All is all time. The Overview headline is the
+  all-time total over **every** log row — including rows with no provider
+  (`-`) — with the true error rate; rejected requests (bad input, budget
+  exceeded) count as requests but not as upstream errors.
+- **Requested vs served model.** Each row records both the model you asked
+  for and the one that actually served it, so a fallback success is never
+  misattributed to the fallback provider's default model.
+
 ## 7. Updating
 
 ```bash

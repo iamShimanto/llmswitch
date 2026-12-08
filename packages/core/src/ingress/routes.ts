@@ -39,7 +39,13 @@ import {
   resolveCodexCreds,
   type CodexCreds,
 } from "../executor/codexOAuth.js";
-import { isVisionNotSupported, UpstreamError } from "../router/errors.js";
+import { classifyError, classifyStatus, isVisionNotSupported, UpstreamError } from "../router/errors.js";
+import {
+  estimatePromptTokens,
+  reasoningTokensOfResponse,
+  resolveStreamUsage,
+  type ResolvedStreamUsage,
+} from "../usage/estimate.js";
 import type { AppConfig } from "../config.js";
 import { contentText, type ResolvedProvider } from "../providers/types.js";
 import { createRouter, type Router } from "../router/index.js";
@@ -105,6 +111,44 @@ const ChatBody = z.object({
     .optional(),
   tool_choice: z.unknown().optional(),
 });
+
+/** Parse the provider ids the router attempted from its
+ * "all providers failed (tried: a, b)" message. */
+function attemptedProviders(message: string): string[] {
+  const m = message.match(/\(tried: ([^)]*)\)/);
+  if (!m) return [];
+  return m[1]
+    .split(",")
+    .map((s) => s.trim().replace(/\s*\(breaker open\)$/, ""))
+    .filter(Boolean);
+}
+
+/** Error-row attribution for a failed route call: the first provider the
+ * router actually tried ("-" when nothing was attempted, e.g. no
+ * providers connected), the model the client asked for, and a failure
+ * class for the usage_log.error_kind column. The router wraps the last
+ * upstream failure in a plain Error, so classifyError() alone would
+ * say "unknown" — the wrapped message still carries the upstream
+ * status (`upstream 410 Gone`), which classifies the same way. */
+function failedAttempt(
+  err: unknown,
+  requestedModel: string,
+): { provider: string; model: string; errorKind: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  const tried = attemptedProviders(message);
+  if (isVisionNotSupported(err)) {
+    return { provider: tried[0] ?? "-", model: requestedModel, errorKind: "vision_not_supported" };
+  }
+  if (/no providers connected/.test(message)) {
+    return { provider: "-", model: requestedModel, errorKind: "no_providers" };
+  }
+  let kind = classifyError(err);
+  if (kind === "unknown") {
+    const statusMatch = message.match(/upstream (\d{3})\b/);
+    if (statusMatch) kind = classifyStatus(Number(statusMatch[1]));
+  }
+  return { provider: tried[0] ?? "-", model: requestedModel, errorKind: kind };
+}
 
 export interface RouteDeps {
   config: AppConfig;
@@ -181,8 +225,24 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
 
   // OpenAI-compatible chat completions
   app.post("/v1/chat/completions", async (req: Request, res: Response) => {
+    const started = Date.now();
     const parsed = ChatBody.safeParse(req.body);
     if (!parsed.success) {
+      // Rejected rows count as requests but not as upstream errors (F7).
+      const reqModel = typeof (req.body as Record<string, unknown> | null)?.model === "string"
+        ? String((req.body as Record<string, unknown>).model)
+        : "-";
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null,
+        provider: "-",
+        model: reqModel,
+        requestedModel: reqModel,
+        promptTokens: 0,
+        completionTokens: 0,
+        latencyMs: Date.now() - started,
+        status: "rejected",
+        errorKind: "bad_request",
+      });
       res.status(400).json({ error: { message: parsed.error.message, type: "bad_request" } });
       return;
     }
@@ -201,6 +261,17 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       if (spent >= req.apiKey.budgetUsd) {
         const action = effBudgetAction();
         if (action === "block") {
+          store.logUsage({
+            keyId: req.apiKey?.id ?? null,
+            provider: "-",
+            model: body.model,
+            requestedModel: body.model,
+            promptTokens: 0,
+            completionTokens: 0,
+            latencyMs: Date.now() - started,
+            status: "rejected",
+            errorKind: "budget_exceeded",
+          });
           res.status(402).json({
             error: {
               message: `monthly budget $${req.apiKey.budgetUsd} exceeded (spent $${spent.toFixed(4)})`,
@@ -219,6 +290,17 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       if (gspent >= gcap) {
         const gaction = effBudgetAction();
         if (gaction === "block") {
+          store.logUsage({
+            keyId: req.apiKey?.id ?? null,
+            provider: "-",
+            model: body.model,
+            requestedModel: body.model,
+            promptTokens: 0,
+            completionTokens: 0,
+            latencyMs: Date.now() - started,
+            status: "rejected",
+            errorKind: "budget_exceeded",
+          });
           res.status(402).json({
             error: {
               message: `global monthly budget $${gcap} exceeded (spent $${gspent.toFixed(4)})`,
@@ -295,22 +377,72 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           "cache-control": "no-cache",
           connection: "keep-alive",
         });
-        let usage = { prompt_tokens: 0, completion_tokens: 0 };
+        // Capture the final usage chunk when the upstream sends one
+        // (OpenAI wire with stream_options.include_usage, Anthropic
+        // message_delta, Gemini usageMetadata). When it sends none,
+        // resolveStreamUsage counts locally — a successful stream never
+        // logs silent 0/0 (F1/F2). Stream latency is the TOTAL elapsed
+        // time, not time-to-first-byte.
+        let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
+        let completionText = "";
+        let reasoningText = "";
+        const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
           res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+          const c = chunk as {
+            usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown };
+            choices?: Array<{
+              delta?: {
+                content?: string | null;
+                reasoning_content?: string | null;
+                tool_calls?: Array<{ function?: { arguments?: string } }>;
+              };
+            }>;
+          };
+          if (c.usage && (c.usage.prompt_tokens != null || c.usage.completion_tokens != null)) {
+            upstreamUsage = {
+              prompt_tokens: c.usage.prompt_tokens ?? 0,
+              completion_tokens: c.usage.completion_tokens ?? 0,
+              completion_tokens_details: c.usage.completion_tokens_details,
+            };
+          }
+          const delta = c.choices?.[0]?.delta;
+          if (typeof delta?.content === "string") completionText += delta.content;
+          if (typeof delta?.reasoning_content === "string") reasoningText += delta.reasoning_content;
+          for (const tc of delta?.tool_calls ?? []) {
+            if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
+          }
         }
         res.write("data: [DONE]\n\n");
         res.end();
+        const streamUsage: ResolvedStreamUsage = resolveStreamUsage({
+          upstream: upstreamUsage,
+          promptEstimate: estimatePromptTokens(body.messages, body.tools),
+          completionText,
+          toolArgsText: toolArgs.join(""),
+          reasoningText,
+        });
+        const streamLatency = Date.now() - started;
+        const streamCost = costUsd(
+          result.providerId,
+          result.model,
+          streamUsage.promptTokens,
+          streamUsage.completionTokens,
+        );
         store.logUsage({
           keyId: req.apiKey?.id ?? null,
           provider: result.providerId,
           accountId: result.accountId ?? null,
           model: result.model,
-          promptTokens: usage.prompt_tokens,
-          completionTokens: usage.completion_tokens,
-          latencyMs: result.latencyMs,
+          requestedModel: body.model,
+          promptTokens: streamUsage.promptTokens,
+          completionTokens: streamUsage.completionTokens,
+          reasoningTokens: streamUsage.reasoningTokens,
+          latencyMs: streamLatency,
           status: "ok",
-          costUsd: costUsd(result.providerId, result.model, usage.prompt_tokens, usage.completion_tokens),
+          costUsd: streamCost,
+          cached: result.cached === true,
+          usageEstimated: streamUsage.usageEstimated || result.usageEstimated === true,
         });
         inspector.record({
           keyId: req.apiKey?.id ?? null,
@@ -319,11 +451,11 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           model: result.model,
           strategy,
           status: "ok",
-          latencyMs: result.latencyMs,
+          latencyMs: streamLatency,
           cached: result.cached === true,
-          promptTokens: usage.prompt_tokens,
-          completionTokens: usage.completion_tokens,
-          costUsd: costUsd(result.providerId, result.model, usage.prompt_tokens, usage.completion_tokens),
+          promptTokens: streamUsage.promptTokens,
+          completionTokens: streamUsage.completionTokens,
+          costUsd: streamCost,
           request: truncateMessages(body.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
           responsePreview: "[streamed]",
           fullBody: body,
@@ -338,11 +470,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         provider: result.providerId,
         accountId: result.accountId ?? null,
         model: result.model,
+        requestedModel: body.model,
         promptTokens: r.usage.prompt_tokens,
         completionTokens: r.usage.completion_tokens,
+        reasoningTokens: reasoningTokensOfResponse(r),
         latencyMs: result.latencyMs,
         status: "ok",
         costUsd: cost,
+        cached: result.cached === true,
+        usageEstimated: result.usageEstimated === true,
       });
       inspector.record({
         keyId: req.apiKey?.id ?? null,
@@ -365,22 +501,26 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
       const status = vision ? 400 : /no providers connected/.test(message) ? 503 : 502;
+      const attempt = failedAttempt(err, body.model);
+      const errLatency = Date.now() - started;
       store.logUsage({
         keyId: req.apiKey?.id ?? null,
-        provider: "-",
-        model: body.model,
+        provider: attempt.provider,
+        model: attempt.model,
+        requestedModel: body.model,
         promptTokens: 0,
         completionTokens: 0,
-        latencyMs: 0,
+        latencyMs: errLatency,
         status: "error",
+        errorKind: attempt.errorKind,
       });
       inspector.record({
         keyId: req.apiKey?.id ?? null,
-        provider: "-",
-        model: body.model,
+        provider: attempt.provider,
+        model: attempt.model,
         strategy,
         status: "error",
-        latencyMs: 0,
+        latencyMs: errLatency,
         cached: false,
         promptTokens: 0,
         completionTokens: 0,
@@ -397,12 +537,24 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
 
   // ---- Anthropic Messages API (ingress: Claude Code / Anthropic SDK clients) ----
   app.post("/v1/messages", async (req: Request, res: Response) => {
+    const started = Date.now();
     const body = (req.body ?? {}) as Record<string, unknown>;
     if (typeof body.model !== "string" || !body.model) {
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: "-", model: "-",
+        promptTokens: 0, completionTokens: 0, latencyMs: Date.now() - started,
+        status: "rejected", errorKind: "bad_request",
+      });
       res.status(400).json({ type: "error", error: { type: "invalid_request_error", message: "model is required" } });
       return;
     }
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: "-", model: String(body.model),
+        requestedModel: String(body.model),
+        promptTokens: 0, completionTokens: 0, latencyMs: Date.now() - started,
+        status: "rejected", errorKind: "bad_request",
+      });
       res.status(400).json({ type: "error", error: { type: "invalid_request_error", message: "messages is required" } });
       return;
     }
@@ -419,12 +571,17 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         });
         const write = (type: string, data: unknown) =>
           res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+        // message_start carries locally-estimated input tokens (documented
+        // as an estimate): the real input count only arrives with the
+        // final message_delta, if the upstream sends one. Zeros here
+        // used to make every streamed /v1/messages call log 0/0.
+        const estInputTokens = estimatePromptTokens(chatBody.messages);
         write("message_start", {
           type: "message_start",
           message: {
             id: msgId, type: "message", role: "assistant", model: result.model,
             content: [], stop_reason: null, stop_sequence: null,
-            usage: { input_tokens: 0, output_tokens: 0 },
+            usage: { input_tokens: estInputTokens, output_tokens: 0 },
           },
         });
         write("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
@@ -444,10 +601,17 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         const toolBlocks = new Map<number, { id: string; name: string }>();
         let stopReason = "end_turn";
         let sawFinish = false;
-        let streamUsage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+        let streamUsage: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown } | null = null;
+        let completionText = "";
+        let reasoningText = "";
+        const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
           const c = chunk as {
-            usage?: { prompt_tokens?: number; completion_tokens?: number };
+            usage?: {
+              prompt_tokens?: number;
+              completion_tokens?: number;
+              completion_tokens_details?: unknown;
+            };
             choices?: Array<{
               delta?: {
                 content?: string;
@@ -463,14 +627,21 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           };
           // Usage rides on a final chunk when the upstream sends it
           // (cached replays do; live OpenAI streams only with
-          // stream_options.include_usage). Never invent token counts.
-          if (c.usage && typeof c.usage === "object") streamUsage = c.usage;
+          // stream_options.include_usage). When it sends none, the
+          // local-count fallback below fills in real estimates — never
+          // silent zeros on a successful stream (F1/F2).
+          if (c.usage && typeof c.usage === "object") {
+            streamUsage = c.usage;
+          }
           const choice = c.choices?.[0];
           if (!choice) continue;
           const delta = choice.delta;
           // NOTE: delta.reasoning_content is deliberately ignored here —
-          // reasoning must never leak into a visible text block.
+          // reasoning must never leak into a visible text block. It is
+          // still counted (never surfaced) by the fallback below.
+          if (typeof delta?.reasoning_content === "string") reasoningText += delta.reasoning_content;
           if (delta?.content) {
+            completionText += delta.content;
             if (!textOpen) {
               textIndex = nextIndex++;
               write("content_block_start", { type: "content_block_start", index: textIndex, content_block: { type: "text", text: "" } });
@@ -497,6 +668,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
             }
             const args = tc.function?.arguments;
             if (args) {
+              toolArgs.push(args);
               write("content_block_delta", {
                 type: "content_block_delta",
                 index: 1 + idx,
@@ -516,25 +688,60 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         const allIndices = [...toolBlocks.keys()].map((i) => 1 + i);
         allIndices.push(textIndex);
         for (const index of [...new Set(allIndices)].sort((a, b) => a - b)) stopBlock(index);
+        // Resolve final usage: real upstream numbers when sent, otherwise
+        // local estimates from the prompt + streamed text (never 0/0).
+        // The client gets the same numbers the log row gets (F2).
+        const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
+          upstream: streamUsage,
+          promptEstimate: estimatePromptTokens(chatBody.messages, chatBody.tools),
+          completionText,
+          toolArgsText: toolArgs.join(""),
+          reasoningText,
+        });
         const messageDelta: Record<string, unknown> = {
           type: "message_delta",
           delta: { stop_reason: stopReason, stop_sequence: null },
+          usage: {
+            input_tokens: resolvedUsage.promptTokens,
+            output_tokens: resolvedUsage.completionTokens,
+          },
         };
-        if (streamUsage) {
-          messageDelta.usage = {
-            input_tokens: streamUsage.prompt_tokens ?? 0,
-            output_tokens: streamUsage.completion_tokens ?? 0,
-          };
-        }
         write("message_delta", messageDelta);
         write("message_stop", { type: "message_stop" });
         res.end();
+        const msgStreamLatency = Date.now() - started;
+        const msgStreamCost = costUsd(
+          result.providerId,
+          result.model,
+          resolvedUsage.promptTokens,
+          resolvedUsage.completionTokens,
+        );
         store.logUsage({
           keyId: req.apiKey?.id ?? null, provider: result.providerId, model: result.model,
           accountId: result.accountId ?? null,
-          promptTokens: streamUsage?.prompt_tokens ?? 0,
-          completionTokens: streamUsage?.completion_tokens ?? 0,
-          latencyMs: result.latencyMs, status: "ok", costUsd: 0,
+          requestedModel: String(body.model),
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          latencyMs: msgStreamLatency, status: "ok", costUsd: msgStreamCost,
+          cached: result.cached === true,
+          usageEstimated: resolvedUsage.usageEstimated || result.usageEstimated === true,
+        });
+        inspector.record({
+          keyId: req.apiKey?.id ?? null,
+          provider: result.providerId,
+          accountId: result.accountId ?? null,
+          model: result.model,
+          strategy,
+          status: "ok",
+          latencyMs: msgStreamLatency,
+          cached: result.cached === true,
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          costUsd: msgStreamCost,
+          request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+          responsePreview: "[streamed]",
+          fullBody: chatBody,
         });
         return;
       }
@@ -543,17 +750,57 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       store.logUsage({
         keyId: req.apiKey?.id ?? null, provider: result.providerId, model: result.model,
         accountId: result.accountId ?? null,
+        requestedModel: String(body.model),
         promptTokens: r.usage.prompt_tokens, completionTokens: r.usage.completion_tokens,
+        reasoningTokens: reasoningTokensOfResponse(r),
         latencyMs: result.latencyMs, status: "ok", costUsd: cost,
+        cached: result.cached === true,
+        usageEstimated: result.usageEstimated === true,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: result.providerId,
+        accountId: result.accountId ?? null,
+        model: result.model,
+        strategy,
+        status: "ok",
+        latencyMs: result.latencyMs,
+        cached: result.cached === true,
+        promptTokens: r.usage.prompt_tokens,
+        completionTokens: r.usage.completion_tokens,
+        costUsd: cost,
+        request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
+        fullBody: chatBody,
       });
       res.json(toAnthropicResponse(r, body.model));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
       const status = vision ? 400 : /no providers connected/.test(message) ? 503 : 502;
+      const attempt = failedAttempt(err, String(body.model));
+      const errLatency = Date.now() - started;
       store.logUsage({
-        keyId: req.apiKey?.id ?? null, provider: "-", model: String(body.model),
-        promptTokens: 0, completionTokens: 0, latencyMs: 0, status: "error",
+        keyId: req.apiKey?.id ?? null, provider: attempt.provider, model: attempt.model,
+        requestedModel: String(body.model),
+        promptTokens: 0, completionTokens: 0, latencyMs: errLatency, status: "error",
+        errorKind: attempt.errorKind,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: attempt.provider,
+        accountId: null,
+        model: attempt.model,
+        strategy,
+        status: "error",
+        latencyMs: errLatency,
+        cached: false,
+        promptTokens: 0,
+        completionTokens: 0,
+        costUsd: 0,
+        request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
+        fullBody: chatBody,
       });
       res
         .status(status)
@@ -563,8 +810,14 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
 
   // ---- OpenAI Responses API ----
   app.post("/v1/responses", async (req: Request, res: Response) => {
+    const started = Date.now();
     const model = typeof req.body?.model === "string" ? req.body.model : "";
     if (!model) {
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: "-", model: "-",
+        promptTokens: 0, completionTokens: 0, latencyMs: Date.now() - started,
+        status: "rejected", errorKind: "bad_request",
+      });
       res.status(400).json({ error: { message: "model is required", type: "bad_request" } });
       return;
     }
@@ -589,21 +842,96 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         const write = (type: string, data: unknown) =>
           res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
         write("response.created", { type: "response.created", response: { id: respId, object: "response", model } });
+        let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
+        let completionText = "";
+        let reasoningText = "";
+        const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
-          const delta = (chunk as any).choices?.[0]?.delta?.content ?? "";
-          if (delta) {
+          const c = chunk as {
+            usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown };
+            choices?: Array<{
+              delta?: {
+                content?: string | null;
+                reasoning_content?: string | null;
+                tool_calls?: Array<{ function?: { arguments?: string } }>;
+              };
+            }>;
+          };
+          if (c.usage && (c.usage.prompt_tokens != null || c.usage.completion_tokens != null)) {
+            upstreamUsage = {
+              prompt_tokens: c.usage.prompt_tokens ?? 0,
+              completion_tokens: c.usage.completion_tokens ?? 0,
+              completion_tokens_details: c.usage.completion_tokens_details,
+            };
+          }
+          const delta = c.choices?.[0]?.delta;
+          if (typeof delta?.content === "string") completionText += delta.content;
+          if (typeof delta?.reasoning_content === "string") reasoningText += delta.reasoning_content;
+          for (const tc of delta?.tool_calls ?? []) {
+            if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
+          }
+          if (delta?.content) {
             write("response.output_text.delta", {
               type: "response.output_text.delta",
               item_id: `msg_${respId}`,
-              delta,
+              delta: delta.content,
             });
           }
         }
+        const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
+          upstream: upstreamUsage,
+          promptEstimate: estimatePromptTokens(chatBody.messages, chatBody.tools),
+          completionText,
+          toolArgsText: toolArgs.join(""),
+          reasoningText,
+        });
         write("response.completed", {
           type: "response.completed",
-          response: { id: respId, object: "response", model, status: "completed" },
+          response: {
+            id: respId, object: "response", model, status: "completed",
+            usage: {
+              input_tokens: resolvedUsage.promptTokens,
+              output_tokens: resolvedUsage.completionTokens,
+              total_tokens: resolvedUsage.promptTokens + resolvedUsage.completionTokens,
+            },
+          },
         });
         res.end();
+        const respStreamLatency = Date.now() - started;
+        const respStreamCost = costUsd(
+          result.providerId, result.model, resolvedUsage.promptTokens, resolvedUsage.completionTokens,
+        );
+        store.logUsage({
+          keyId: req.apiKey?.id ?? null,
+          provider: result.providerId,
+          accountId: result.accountId ?? null,
+          model: result.model,
+          requestedModel: model,
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          latencyMs: respStreamLatency,
+          status: "ok",
+          costUsd: respStreamCost,
+          cached: result.cached === true,
+          usageEstimated: resolvedUsage.usageEstimated || result.usageEstimated === true,
+        });
+        inspector.record({
+          keyId: req.apiKey?.id ?? null,
+          provider: result.providerId,
+          accountId: result.accountId ?? null,
+          model: result.model,
+          strategy,
+          status: "ok",
+          latencyMs: respStreamLatency,
+          cached: result.cached === true,
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          costUsd: respStreamCost,
+          request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+          responsePreview: "[streamed]",
+          fullBody: chatBody,
+        });
         return;
       }
       const out = chatToResponses(result.response!, model);
@@ -612,29 +940,81 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         provider: result.providerId,
         accountId: result.accountId ?? null,
         model: result.model,
+        requestedModel: model,
         promptTokens: out.usage.input_tokens,
         completionTokens: out.usage.output_tokens,
+        reasoningTokens: reasoningTokensOfResponse(result.response!),
         latencyMs: result.latencyMs,
         status: "ok",
         costUsd: costUsd(result.providerId, result.model, out.usage.input_tokens, out.usage.output_tokens),
+        cached: result.cached === true,
+        usageEstimated: result.usageEstimated === true,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: result.providerId,
+        accountId: result.accountId ?? null,
+        model: result.model,
+        strategy,
+        status: "ok",
+        latencyMs: result.latencyMs,
+        cached: result.cached === true,
+        promptTokens: out.usage.input_tokens,
+        completionTokens: out.usage.output_tokens,
+        costUsd: costUsd(result.providerId, result.model, out.usage.input_tokens, out.usage.output_tokens),
+        request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(displayText(result.response!.choices[0]?.message).text).text : displayText(result.response!.choices[0]?.message).text).slice(0, 500),
+        fullBody: chatBody,
       });
       res.json(out);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const status = /no providers connected/.test(message) ? 503 : 502;
+      const attempt = failedAttempt(err, model);
+      const errLatency = Date.now() - started;
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: attempt.provider, model: attempt.model,
+        requestedModel: model,
+        promptTokens: 0, completionTokens: 0, latencyMs: errLatency, status: "error",
+        errorKind: attempt.errorKind,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: attempt.provider,
+        accountId: null,
+        model: attempt.model,
+        strategy,
+        status: "error",
+        latencyMs: errLatency,
+        cached: false,
+        promptTokens: 0,
+        completionTokens: 0,
+        costUsd: 0,
+        request: truncateMessages(chatBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
+        fullBody: chatBody,
+      });
       res.status(status).json({ error: { message, type: "upstream_error" } });
     }
   });
 
   // ---- Legacy completions + moderations ----
   app.post("/v1/completions", async (req: Request, res: Response) => {
+    const started = Date.now();
     const model = typeof req.body?.model === "string" ? req.body.model : "";
     const prompt = req.body?.prompt;
     if (!model || prompt == null) {
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: "-", model: model || "-",
+        requestedModel: model || undefined,
+        promptTokens: 0, completionTokens: 0, latencyMs: Date.now() - started,
+        status: "rejected", errorKind: "bad_request",
+      });
       res.status(400).json({ error: { message: "model and prompt are required", type: "bad_request" } });
       return;
     }
     const promptText = Array.isArray(prompt) ? prompt.join("") : String(prompt);
+    const strategy: StrategyName = effStrategy();
     try {
       const result = await router.route(
         {
@@ -643,22 +1023,125 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           max_tokens: req.body?.max_tokens,
           temperature: req.body?.temperature,
         },
-        { strategy: effStrategy() },
+        { strategy },
       );
       if (result.stream) {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
+        let completionText = "";
+        let reasoningText = "";
+        const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
-          const c = chunk as any;
-          const text = c.choices?.[0]?.delta?.content ?? "";
+          const c = chunk as {
+            id?: string;
+            created?: number;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown };
+            choices?: Array<{
+              delta?: {
+                content?: string | null;
+                reasoning_content?: string | null;
+                tool_calls?: Array<{ function?: { arguments?: string } }>;
+              };
+              finish_reason?: string | null;
+            }>;
+          };
+          if (c.usage && (c.usage.prompt_tokens != null || c.usage.completion_tokens != null)) {
+            upstreamUsage = {
+              prompt_tokens: c.usage.prompt_tokens ?? 0,
+              completion_tokens: c.usage.completion_tokens ?? 0,
+              completion_tokens_details: c.usage.completion_tokens_details,
+            };
+          }
+          const delta = c.choices?.[0]?.delta;
+          if (typeof delta?.content === "string") completionText += delta.content;
+          if (typeof delta?.reasoning_content === "string") reasoningText += delta.reasoning_content;
+          for (const tc of delta?.tool_calls ?? []) {
+            if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
+          }
+          const text = delta?.content ?? "";
           res.write(
             `data: ${JSON.stringify({ id: c.id, object: "text_completion", created: c.created, model: result.model, choices: [{ text, index: 0, finish_reason: c.choices?.[0]?.finish_reason ?? null }] })}\n\n`,
           );
         }
         res.write("data: [DONE]\n\n");
         res.end();
+        const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
+          upstream: upstreamUsage,
+          promptEstimate: estimatePromptTokens([{ role: "user", content: promptText }]),
+          completionText,
+          toolArgsText: toolArgs.join(""),
+          reasoningText,
+        });
+        const compStreamLatency = Date.now() - started;
+        const compStreamCost = costUsd(
+          result.providerId, result.model, resolvedUsage.promptTokens, resolvedUsage.completionTokens,
+        );
+        store.logUsage({
+          keyId: req.apiKey?.id ?? null,
+          provider: result.providerId,
+          accountId: result.accountId ?? null,
+          model: result.model,
+          requestedModel: model,
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          reasoningTokens: resolvedUsage.reasoningTokens,
+          latencyMs: compStreamLatency,
+          status: "ok",
+          costUsd: compStreamCost,
+          cached: result.cached === true,
+          usageEstimated: resolvedUsage.usageEstimated || result.usageEstimated === true,
+        });
+        inspector.record({
+          keyId: req.apiKey?.id ?? null,
+          provider: result.providerId,
+          accountId: result.accountId ?? null,
+          model: result.model,
+          strategy,
+          status: "ok",
+          latencyMs: compStreamLatency,
+          cached: result.cached === true,
+          promptTokens: resolvedUsage.promptTokens,
+          completionTokens: resolvedUsage.completionTokens,
+          costUsd: compStreamCost,
+          request: truncateMessages([{ role: "user", content: promptText }], effPiiRedact() ? (t) => redactPii(t).text : undefined),
+          responsePreview: "[streamed]",
+          fullBody: { model, messages: [{ role: "user", content: promptText }] },
+        });
         return;
       }
       const r = result.response!;
+      const compCost = costUsd(result.providerId, result.model, r.usage.prompt_tokens, r.usage.completion_tokens);
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null,
+        provider: result.providerId,
+        accountId: result.accountId ?? null,
+        model: result.model,
+        requestedModel: model,
+        promptTokens: r.usage.prompt_tokens,
+        completionTokens: r.usage.completion_tokens,
+        reasoningTokens: reasoningTokensOfResponse(r),
+        latencyMs: result.latencyMs,
+        status: "ok",
+        costUsd: compCost,
+        cached: result.cached === true,
+        usageEstimated: result.usageEstimated === true,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: result.providerId,
+        accountId: result.accountId ?? null,
+        model: result.model,
+        strategy,
+        status: "ok",
+        latencyMs: result.latencyMs,
+        cached: result.cached === true,
+        promptTokens: r.usage.prompt_tokens,
+        completionTokens: r.usage.completion_tokens,
+        costUsd: compCost,
+        request: truncateMessages([{ role: "user", content: promptText }], effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
+        fullBody: { model, messages: [{ role: "user", content: promptText }] },
+      });
       res.json({
         id: r.id,
         object: "text_completion",
@@ -673,6 +1156,30 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      const attempt = failedAttempt(err, model);
+      const errLatency = Date.now() - started;
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null, provider: attempt.provider, model: attempt.model,
+        requestedModel: model,
+        promptTokens: 0, completionTokens: 0, latencyMs: errLatency, status: "error",
+        errorKind: attempt.errorKind,
+      });
+      inspector.record({
+        keyId: req.apiKey?.id ?? null,
+        provider: attempt.provider,
+        accountId: null,
+        model: attempt.model,
+        strategy,
+        status: "error",
+        latencyMs: errLatency,
+        cached: false,
+        promptTokens: 0,
+        completionTokens: 0,
+        costUsd: 0,
+        request: truncateMessages([{ role: "user", content: promptText }], effPiiRedact() ? (t) => redactPii(t).text : undefined),
+        responsePreview: (effPiiRedact() ? redactPii(message).text : message).slice(0, 500),
+        fullBody: { model, messages: [{ role: "user", content: promptText }] },
+      });
       res.status(/no providers connected/.test(message) ? 503 : 502).json({ error: { message, type: "upstream_error" } });
     }
   });
@@ -2652,8 +3159,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           responsePreview: `fell back to ${result.providerId}`,
         });
         store.logUsage({
-          keyId: null, provider: p.id, model, promptTokens: 0, completionTokens: 0,
-          latencyMs, status: "error", costUsd: 0,
+          keyId: null, provider: p.id, model, requestedModel: model, promptTokens: 0, completionTokens: 0,
+          latencyMs, status: "error", costUsd: 0, errorKind: "fallback",
         });
         res.json({
           ok: false,
@@ -2671,7 +3178,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         strategy: "test",
         status: "ok",
         latencyMs,
-        cached: false,
+        cached: result.cached === true,
         promptTokens: result.response?.usage?.prompt_tokens ?? 0,
         completionTokens: result.response?.usage?.completion_tokens ?? 0,
         costUsd: 0,
@@ -2684,11 +3191,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         provider: p.id,
         accountId: result.accountId ?? null,
         model,
+        requestedModel: model,
         promptTokens: result.response?.usage?.prompt_tokens ?? 0,
         completionTokens: result.response?.usage?.completion_tokens ?? 0,
+        reasoningTokens: result.response ? reasoningTokensOfResponse(result.response) : 0,
         latencyMs,
         status: "ok",
         costUsd: costUsd(p.id, model, result.response?.usage?.prompt_tokens ?? 0, result.response?.usage?.completion_tokens ?? 0),
+        cached: result.cached === true,
+        usageEstimated: result.usageEstimated === true,
       });
       res.json({ ok: true, model, latencyMs, text: text.slice(0, 120) });
     } catch (err) {
@@ -2707,8 +3218,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500),
       });
       store.logUsage({
-        keyId: null, provider: p.id, model, promptTokens: 0, completionTokens: 0,
-        latencyMs: Date.now() - started, status: "error", costUsd: 0,
+        keyId: null, provider: p.id, model, requestedModel: model, promptTokens: 0, completionTokens: 0,
+        latencyMs: Date.now() - started, status: "error", costUsd: 0, errorKind: classifyError(err),
       });
       const rawError = err instanceof Error ? err.message : String(err);
       res.json({
@@ -3078,11 +3589,19 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         keyId: null,
         provider: r.providerId,
         model: r.model,
+        requestedModel: `${r.providerId}:${r.model}`,
         promptTokens,
         completionTokens,
+        reasoningTokens: r.reasoningTokens ?? 0,
         latencyMs: r.latencyMs,
         status: r.ok ? "ok" : "error",
         costUsd: r.ok ? costUsd(r.providerId, r.model, promptTokens, completionTokens) : 0,
+        usageEstimated: r.usageEstimated === true,
+        errorKind: r.ok
+          ? undefined
+          : (r.error ?? "").includes("fell back to")
+            ? "fallback"
+            : classifyError(r.error ?? ""),
       });
     }
     res.json({ results });
@@ -3395,17 +3914,21 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       return;
     }
     const model = typeof req.body?.model === "string" ? req.body.model : undefined;
+    const requestedModel = model ?? skill.model ?? "auto";
     try {
       const r = await skills.run(skill, input, router, model);
       store.logUsage({
         keyId: req.apiKey?.id ?? null,
         provider: r.providerId,
         model: r.model,
+        requestedModel,
         promptTokens: r.usage.prompt_tokens,
         completionTokens: r.usage.completion_tokens,
         latencyMs: r.latencyMs,
         status: "ok",
         costUsd: r.costUsd,
+        cached: r.cached,
+        usageEstimated: r.usageEstimated,
       });
       res.json({
         skill: r.skill,
@@ -3416,6 +3939,18 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         cost_usd: r.costUsd,
       });
     } catch (e) {
+      const attempt = failedAttempt(e, requestedModel);
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null,
+        provider: attempt.provider,
+        model: attempt.model,
+        requestedModel,
+        promptTokens: 0,
+        completionTokens: 0,
+        latencyMs: 0,
+        status: "error",
+        errorKind: attempt.errorKind,
+      });
       res.status(502).json({ error: { message: (e as Error).message, type: "upstream_error" } });
     }
   });
@@ -3644,12 +4179,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         store.logUsage({
           keyId: req.apiKey?.id ?? null,
           provider: s.providerId,
-          model: s.model,
+          model: s.resolvedModel,
+          requestedModel: s.model,
           promptTokens: s.usage.prompt_tokens,
           completionTokens: s.usage.completion_tokens,
           latencyMs: s.latencyMs,
           status: "ok",
           costUsd: s.costUsd,
+          cached: s.cached,
+          usageEstimated: s.usageEstimated,
         });
       }
       res.json({
@@ -3667,6 +4205,18 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         total_latency_ms: r.totalLatencyMs,
       });
     } catch (e) {
+      const attempt = failedAttempt(e, def.name);
+      store.logUsage({
+        keyId: req.apiKey?.id ?? null,
+        provider: attempt.provider,
+        model: attempt.model,
+        requestedModel: def.name,
+        promptTokens: 0,
+        completionTokens: 0,
+        latencyMs: 0,
+        status: "error",
+        errorKind: attempt.errorKind,
+      });
       res.status(502).json({ error: { message: (e as Error).message, type: "upstream_error" } });
     }
   });

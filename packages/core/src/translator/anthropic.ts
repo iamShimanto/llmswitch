@@ -256,6 +256,22 @@ function anthropicToolIndex(data: any): number {
 
 /** Convert one Anthropic SSE data payload to an OpenAI chunk (or null to skip). */
 export function anthropicStreamEvent(data: any, model: string): Record<string, unknown> | null {
+  if (data.type === "message_start" && data.message?.usage) {
+    // Anthropic-native usage rides on message_start (input) and
+    // message_delta (output). Forward both as OpenAI usage so the
+    // ingress stream handler can log real tokens instead of zeros.
+    const u = data.message.usage;
+    return {
+      id: `chatcmpl-${Date.now()}`,
+      model,
+      choices: [{ index: 0, delta: {}, finish_reason: null }],
+      usage: {
+        prompt_tokens: u.input_tokens ?? 0,
+        completion_tokens: 0,
+        total_tokens: u.input_tokens ?? 0,
+      },
+    };
+  }
   if (data.type === "content_block_delta" && data.delta?.type === "text_delta") {
     return {
       id: `chatcmpl-${Date.now()}`,
@@ -306,11 +322,19 @@ export function anthropicStreamEvent(data: any, model: string): Record<string, u
     };
   }
   if (data.type === "message_delta" && typeof data.delta?.stop_reason === "string") {
-    return {
+    const chunk: Record<string, unknown> = {
       id: `chatcmpl-${Date.now()}`,
       model,
       choices: [{ index: 0, delta: {}, finish_reason: fromAnthropicStopReason(data.delta.stop_reason) }],
     };
+    if (data.usage && typeof data.usage === "object") {
+      chunk.usage = {
+        prompt_tokens: data.usage.input_tokens ?? 0,
+        completion_tokens: data.usage.output_tokens ?? 0,
+        total_tokens: (data.usage.input_tokens ?? 0) + (data.usage.output_tokens ?? 0),
+      };
+    }
+    return chunk;
   }
   if (data.type === "message_stop") {
     // Terminal marker only — the finish already rode on message_delta.

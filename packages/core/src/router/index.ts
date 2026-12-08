@@ -686,10 +686,11 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
         const hit = cache.get(cacheKey);
         if (hit) {
           record(provider.id, Date.now() - started, false);
+          const hitLatency = Date.now() - started;
           if (body.stream === true) {
-            return { stream: replayStream(hit), providerId: provider.id, model, latencyMs: 0, cached: true };
+            return { stream: replayStream(hit), providerId: provider.id, model, latencyMs: hitLatency, cached: true };
           }
-          return { response: hit, providerId: provider.id, model, latencyMs: 0, cached: true };
+          return { response: hit, providerId: provider.id, model, latencyMs: hitLatency, cached: true };
         }
       }
       // semantic cache: paraphrase match inside the same scope only
@@ -697,10 +698,11 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
         const sem = await semantic.find(semScope, SemanticCache.promptText(attemptBody.messages as never));
         if (sem) {
           record(provider.id, Date.now() - started, false);
+          const hitLatency = Date.now() - started;
           if (body.stream === true) {
-            return { stream: replayStream(sem.response), providerId: provider.id, model, latencyMs: 0, cached: true };
+            return { stream: replayStream(sem.response), providerId: provider.id, model, latencyMs: hitLatency, cached: true };
           }
-          return { response: sem.response, providerId: provider.id, model, latencyMs: 0, cached: true };
+          return { response: sem.response, providerId: provider.id, model, latencyMs: hitLatency, cached: true };
         }
       }
 

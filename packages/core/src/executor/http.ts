@@ -31,6 +31,9 @@ export interface ExecuteResult {
   quota?: QuotaInfo | null;
   /** DB provider-account that served the request (multi-account), if any. */
   accountId?: string | null;
+  /** true when usage tokens were locally estimated (web-chat executors),
+   * not reported by the upstream — logged as usage_estimated=1. */
+  usageEstimated?: boolean;
 }
 
 interface WireCall {
@@ -81,7 +84,17 @@ function buildWireCall(
           // WorkBuddy) carry them on the provider def.
           ...(provider.extraHeaders ?? {}),
         },
-        body: { ...body, model, stream },
+        // Ask OpenAI-wire upstreams to send a final usage chunk on streams
+        // (F1) — without it most providers never report stream usage and
+        // every streamed call logs 0/0. A provider that rejects the field
+        // can strip it via blockedParams; the local-count fallback in the
+        // ingress handlers covers upstreams that still send nothing.
+        body: {
+          ...body,
+          model,
+          stream,
+          ...(stream ? { stream_options: { include_usage: true } } : {}),
+        },
         toOpenAI: (json) => json as ChatCompletionResponse,
         streamEvent: null, // OpenAI wire is already OpenAI-shaped
       };

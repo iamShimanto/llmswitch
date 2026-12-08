@@ -35,6 +35,8 @@ export interface UsageRow {
   promptTokens: number;
   completionTokens: number;
   errors: number;
+  costUsd: number;
+  cachedRequests: number;
 }
 
 export interface KeyRecord {
@@ -532,7 +534,10 @@ export interface AnalyticsSummary {
     outputTokens: number;
     costUsd: number;
     avgLatencyMs: number;
+    cachedRequests: number;
   };
+  /** Honest all-rows total (every usage_log row, incl. "-" provider rows) — the headline count. */
+  allTime: { requests: number; errors: number };
   series: Array<{
     day: string;
     requests: number;
@@ -549,6 +554,7 @@ export interface AnalyticsSummary {
     outputTokens: number;
     costUsd: number;
     avgLatencyMs: number;
+    cachedRequests: number;
   }>;
   byModel: Array<{ model: string; provider: string; requests: number; tokens: number; costUsd: number }>;
   infra: { apiKeys: number; providersConnected: number; modelsTotal: number };

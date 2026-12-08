@@ -59,8 +59,17 @@ const server = createServer((req, res) => {
       }
       // Echo the tools we received into the log (proves the gateway forwarded them).
       console.log(
-        `[stub] tools received: ${JSON.stringify(parsed.tools ?? null)} tool_choice: ${JSON.stringify(parsed.tool_choice ?? null)}`,
+        `[stub] tools received: ${JSON.stringify(parsed.tools ?? null)} tool_choice: ${JSON.stringify(parsed.tool_choice ?? null)} stream_options: ${JSON.stringify(parsed.stream_options ?? null)}`,
       );
+      // STUB_STREAM_USAGE=1: emit a final usage chunk on streams (the
+      // gateway asks for it via stream_options.include_usage). Off by
+      // default — the no-usage path exercises the gateway's local-count
+      // fallback. Distinct numbers (25/9) so tests can tell real usage
+      // apart from local estimates.
+      const streamUsageChunk = () =>
+        process.env.STUB_STREAM_USAGE === "1"
+          ? { id: "chatcmpl-stub-1", object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta: {}, finish_reason: null }], usage: { prompt_tokens: 25, completion_tokens: 9, total_tokens: 34 } }
+          : null;
       // Second+ call (the model already got a tool result back) -> plain text,
       // so Claude Code finishes instead of looping on tool calls forever.
       const sawToolResult = Array.isArray(parsed.messages) && parsed.messages.some((m) => m?.role === "tool");
@@ -69,6 +78,8 @@ const server = createServer((req, res) => {
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
           res.write(`data: ${JSON.stringify({ id: "chatcmpl-stub-2", object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta: { role: "assistant", content: "DONE" }, finish_reason: null }] })}\n\n`);
           res.write(`data: ${JSON.stringify({ id: "chatcmpl-stub-2", object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+          const u = streamUsageChunk();
+          if (u) res.write(`data: ${JSON.stringify(u)}\n\n`);
           res.write("data: [DONE]\n\n");
           res.end();
           return;
@@ -87,6 +98,8 @@ const server = createServer((req, res) => {
           { id: "chatcmpl-stub-1", object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
         ];
         for (const c of chunks) res.write(`data: ${JSON.stringify(c)}\n\n`);
+        const u = streamUsageChunk();
+        if (u) res.write(`data: ${JSON.stringify(u)}\n\n`);
         res.write("data: [DONE]\n\n");
         res.end();
         return;

@@ -30,6 +30,7 @@ import type {
 import { contentText, type ChatMessage } from "../providers/types.js";
 import { classifyStatus, UpstreamError } from "../router/errors.js";
 import type { ExecuteResult } from "./http.js";
+import { estimatePromptTokens, estimateTextTokens } from "../usage/estimate.js";
 
 export const KIRO_GENERATE_URL = "https://codewhisperer.us-east-1.amazonaws.com/generateAssistantResponse";
 export const KIRO_SSO_TOKEN_URL = "https://oidc.us-east-1.amazonaws.com/token";
@@ -394,11 +395,14 @@ export async function executeKiroChat(
   } else {
     clearTimeout(timer);
   }
+  const promptTokens = estimatePromptTokens(body.messages);
+  const completionTokens = estimateTextTokens(full);
   const response: ChatCompletionResponse = {
     id: `chatcmpl-${Date.now()}`,
     model,
     choices: [{ index: 0, message: { role: "assistant", content: full }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    // Kiro's stream reports no token counts — estimate locally (never 0/0).
+    usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
   };
-  return { response, providerId: "kiro", model, latencyMs, quota: null };
+  return { response, providerId: "kiro", model, latencyMs, quota: null, usageEstimated: true };
 }

@@ -231,7 +231,7 @@ export const bn: Record<string, string> = {
   "nav.endpoint": "API এন্ডপয়েন্ট",
   "nav.live": "লাইভ",
   "live.title": "লাইভ রিকোয়েস্ট",
-  "live.today": "আজ",
+  "live.today": "আজ (UTC)",
   "live.streaming": "স্ট্রিমিং হচ্ছে",
   "live.reconnecting": "আবার কানেক্ট হচ্ছে…",
   "live.filterPlaceholder": "প্রোভাইডার / মডেল / স্ট্যাটাস ফিল্টার…",

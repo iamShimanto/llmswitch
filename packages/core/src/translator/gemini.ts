@@ -143,7 +143,7 @@ export function geminiStreamEvent(data: any, model: string): Record<string, unkn
   if (!candidate) return null;
   const text = (candidate.content?.parts ?? []).map((p: any) => p.text ?? "").join("");
   const done = candidate.finishReason !== undefined;
-  return {
+  const chunk: Record<string, unknown> = {
     id: `chatcmpl-${Date.now()}`,
     model,
     choices: [
@@ -154,4 +154,15 @@ export function geminiStreamEvent(data: any, model: string): Record<string, unkn
       },
     ],
   };
+  // Gemini reports usage in usageMetadata on the final chunk — forward it
+  // so stream logging can use real tokens instead of local estimates.
+  const u = data.usageMetadata;
+  if (u && typeof u === "object") {
+    chunk.usage = {
+      prompt_tokens: u.promptTokenCount ?? 0,
+      completion_tokens: u.candidatesTokenCount ?? 0,
+      total_tokens: u.totalTokenCount ?? 0,
+    };
+  }
+  return chunk;
 }

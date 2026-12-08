@@ -48,7 +48,15 @@ CREATE TABLE IF NOT EXISTS usage_log (
   latency_ms INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'ok',
   cost_usd REAL NOT NULL DEFAULT 0,
-  account_id TEXT
+  account_id TEXT,
+  -- usage-tracking v0.1.5: cache/reasoning/attribution columns.
+  -- Pre-fix rows keep their defaults (0/NULL) — tokens never captured
+  -- cannot be backfilled, so old rows stay 0 by design (see USER_MANUAL).
+  cached INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  requested_model TEXT,
+  error_kind TEXT,
+  usage_estimated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_log(ts);
 CREATE TABLE IF NOT EXISTS request_logs (
@@ -170,6 +178,22 @@ export class Store {
     }
     if (!cols("usage_log").has("account_id")) {
       this.db.exec("ALTER TABLE usage_log ADD COLUMN account_id TEXT");
+    }
+    // usage-tracking v0.1.5 (additive only — existing rows keep defaults).
+    if (!cols("usage_log").has("cached")) {
+      this.db.exec("ALTER TABLE usage_log ADD COLUMN cached INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!cols("usage_log").has("reasoning_tokens")) {
+      this.db.exec("ALTER TABLE usage_log ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!cols("usage_log").has("requested_model")) {
+      this.db.exec("ALTER TABLE usage_log ADD COLUMN requested_model TEXT");
+    }
+    if (!cols("usage_log").has("error_kind")) {
+      this.db.exec("ALTER TABLE usage_log ADD COLUMN error_kind TEXT");
+    }
+    if (!cols("usage_log").has("usage_estimated")) {
+      this.db.exec("ALTER TABLE usage_log ADD COLUMN usage_estimated INTEGER NOT NULL DEFAULT 0");
     }
     if (!cols("request_logs").has("account_id")) {
       this.db.exec("ALTER TABLE request_logs ADD COLUMN account_id TEXT");
@@ -377,10 +401,16 @@ export class Store {
     latencyMs: number;
     status: string;
     costUsd: number;
+    cached: boolean;
+    reasoningTokens: number;
+    requestedModel: string | null;
+    errorKind: string | null;
+    usageEstimated: boolean;
   }> {
     const rows = this.db
       .prepare(
-        `SELECT ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd
+        `SELECT ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd,
+                cached, reasoning_tokens, requested_model, error_kind, usage_estimated
          FROM usage_log ORDER BY ts DESC LIMIT ?`,
       )
       .all(limit) as Array<Record<string, unknown>>;
@@ -394,6 +424,11 @@ export class Store {
       latencyMs: Number(r.latency_ms),
       status: String(r.status),
       costUsd: Number(r.cost_usd),
+      cached: r.cached === 1,
+      reasoningTokens: Number(r.reasoning_tokens ?? 0),
+      requestedModel: (r.requested_model as string | null) ?? null,
+      errorKind: (r.error_kind as string | null) ?? null,
+      usageEstimated: r.usage_estimated === 1,
     }));
   }
 
@@ -407,11 +442,22 @@ export class Store {
     status: string;
     costUsd?: number;
     accountId?: string | null;
+    /** true when the request was served from cache (no upstream call) */
+    cached?: boolean;
+    /** reasoning tokens (subset of completion when reported, else estimated) */
+    reasoningTokens?: number;
+    /** model string the client asked for (before routing/fallback) */
+    requestedModel?: string | null;
+    /** failure class for error rows (model_error, auth_error, …) */
+    errorKind?: string | null;
+    /** true when token counts were locally estimated, not upstream-reported */
+    usageEstimated?: boolean;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO usage_log (ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd, account_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usage_log (ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd, account_id,
+         cached, reasoning_tokens, requested_model, error_kind, usage_estimated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         Date.now(),
@@ -424,6 +470,11 @@ export class Store {
         entry.status,
         entry.costUsd ?? 0,
         entry.accountId ?? null,
+        entry.cached === true ? 1 : 0,
+        entry.reasoningTokens ?? 0,
+        entry.requestedModel ?? null,
+        entry.errorKind ?? null,
+        entry.usageEstimated === true ? 1 : 0,
       );
   }
 
@@ -643,23 +694,26 @@ export class Store {
     return res.changes > 0;
   }
 
-  /** Cheap live counters for the dashboard stream (today + all-time). */
+  /** Cheap live counters for the dashboard stream (today + all-time).
+   * "Today" is the UTC calendar day everywhere in the dashboard (F10)
+   * — server-local midnight used to disagree with every other day
+   * boundary in the codebase for non-UTC timezones. */
   liveStats(): {
     today: { requests: number; errors: number; inputTokens: number; outputTokens: number; costUsd: number };
     totalRequests: number;
   } {
-    const dayStart = new Date();
-    dayStart.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const t = this.db
       .prepare(
         `SELECT COUNT(*) AS requests,
-                COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0) AS errors,
+                COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS errors,
                 COALESCE(SUM(prompt_tokens), 0) AS inputTokens,
                 COALESCE(SUM(completion_tokens), 0) AS outputTokens,
                 COALESCE(SUM(cost_usd), 0) AS costUsd
          FROM usage_log WHERE ts >= ?`,
       )
-      .get(dayStart.getTime()) as Record<string, number>;
+      .get(dayStart) as Record<string, number>;
     const total = this.db.prepare(`SELECT COUNT(*) AS n FROM usage_log`).get() as { n: number };
     return {
       today: {
@@ -673,7 +727,12 @@ export class Store {
     };
   }
 
-  /** Full analytics aggregate over usage_log since a timestamp. */
+  /** Full analytics aggregate over usage_log since a timestamp.
+   * Error counts use `status = 'error'` (not `!= 'ok'`) so rows with
+   * status 'rejected' (client 400/402s, logged since v0.1.5) count as
+   * requests but not as upstream errors. `allTime` is the honest
+   * all-rows total (F9) — the old headline summed connected providers
+   * only and hid the `-` error rows. */
   analyticsSummary(sinceTs: number, keyId?: string): {
     totals: {
       requests: number;
@@ -682,7 +741,9 @@ export class Store {
       outputTokens: number;
       costUsd: number;
       avgLatencyMs: number;
+      cachedRequests: number;
     };
+    allTime: { requests: number; errors: number };
     series: Array<{
       day: string;
       requests: number;
@@ -699,6 +760,7 @@ export class Store {
       outputTokens: number;
       costUsd: number;
       avgLatencyMs: number;
+      cachedRequests: number;
     }>;
     byModel: Array<{
       model: string;
@@ -713,19 +775,27 @@ export class Store {
     const totals = this.db
       .prepare(
         `SELECT COUNT(*) AS requests,
-                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
                 COALESCE(SUM(prompt_tokens), 0) AS inputTokens,
                 COALESCE(SUM(completion_tokens), 0) AS outputTokens,
                 COALESCE(SUM(cost_usd), 0) AS costUsd,
-                COALESCE(AVG(latency_ms), 0) AS avgLatencyMs
+                COALESCE(AVG(latency_ms), 0) AS avgLatencyMs,
+                COALESCE(SUM(cached), 0) AS cachedRequests
          FROM usage_log WHERE ts >= ?${keyClause}`,
       )
       .get(...args) as Record<string, number>;
+    const allTime = this.db
+      .prepare(
+        `SELECT COUNT(*) AS requests,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors
+         FROM usage_log`,
+      )
+      .get() as Record<string, number>;
     const series = this.db
       .prepare(
         `SELECT strftime('%Y-%m-%d', ts / 1000, 'unixepoch') AS day,
                 COUNT(*) AS requests,
-                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
                 COALESCE(SUM(prompt_tokens), 0) AS inputTokens,
                 COALESCE(SUM(completion_tokens), 0) AS outputTokens,
                 COALESCE(SUM(cost_usd), 0) AS costUsd
@@ -736,11 +806,12 @@ export class Store {
     const byProvider = this.db
       .prepare(
         `SELECT provider, COUNT(*) AS requests,
-                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
                 COALESCE(SUM(prompt_tokens), 0) AS inputTokens,
                 COALESCE(SUM(completion_tokens), 0) AS outputTokens,
                 COALESCE(SUM(cost_usd), 0) AS costUsd,
-                COALESCE(AVG(latency_ms), 0) AS avgLatencyMs
+                COALESCE(AVG(latency_ms), 0) AS avgLatencyMs,
+                COALESCE(SUM(cached), 0) AS cachedRequests
          FROM usage_log WHERE ts >= ?${keyClause}
          GROUP BY provider ORDER BY requests DESC`,
       )
@@ -763,7 +834,9 @@ export class Store {
         outputTokens: num(totals.outputTokens),
         costUsd: num(totals.costUsd),
         avgLatencyMs: num(totals.avgLatencyMs),
+        cachedRequests: num(totals.cachedRequests),
       },
+      allTime: { requests: num(allTime.requests), errors: num(allTime.errors) },
       series: series.map((r) => ({
         day: String(r.day),
         requests: num(r.requests),
@@ -780,6 +853,7 @@ export class Store {
         outputTokens: num(r.outputTokens),
         costUsd: num(r.costUsd),
         avgLatencyMs: num(r.avgLatencyMs),
+        cachedRequests: num(r.cachedRequests),
       })),
       byModel: byModel.map((r) => ({
         model: String(r.model),
@@ -799,7 +873,7 @@ export class Store {
       const dayEnd = dayStart.getTime() + 86_400_000;
       const row = this.db
         .prepare(
-          "SELECT COUNT(*) AS requests, COALESCE(SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END), 0) AS errors, COALESCE(SUM(cost_usd), 0) AS costUsd FROM usage_log WHERE ts >= ? AND ts < ?",
+          "SELECT COUNT(*) AS requests, COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS errors, COALESCE(SUM(cost_usd), 0) AS costUsd FROM usage_log WHERE ts >= ? AND ts < ?",
         )
         .get(dayStart.getTime(), dayEnd) as { requests: number; errors: number; costUsd: number };
       out.push({
@@ -846,6 +920,7 @@ export class Store {
     completionTokens: number;
     errors: number;
     costUsd: number;
+    cachedRequests: number;
   }> {
     return this.db
       .prepare(
@@ -853,8 +928,9 @@ export class Store {
                 COUNT(*) AS requests,
                 SUM(prompt_tokens) AS promptTokens,
                 SUM(completion_tokens) AS completionTokens,
-                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS errors,
-                COALESCE(SUM(cost_usd), 0) AS costUsd
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
+                COALESCE(SUM(cost_usd), 0) AS costUsd,
+                COALESCE(SUM(cached), 0) AS cachedRequests
          FROM usage_log WHERE ts >= ? GROUP BY provider, model ORDER BY requests DESC`,
       )
       .all(sinceMs) as Array<{
@@ -865,6 +941,7 @@ export class Store {
       completionTokens: number;
       errors: number;
       costUsd: number;
+      cachedRequests: number;
     }>;
   }
 
@@ -875,7 +952,7 @@ export class Store {
       .prepare(
         `SELECT provider,
                 COUNT(*) AS calls,
-                SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors,
                 COALESCE(SUM(latency_ms), 0) AS totalLatencyMs
          FROM usage_log GROUP BY provider`,
       )
