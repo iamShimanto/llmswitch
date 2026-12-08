@@ -42,8 +42,12 @@ describe("anthropic translator", () => {
       "m",
     );
     expect(chunk!.choices[0].delta.content).toBe("Hel");
+    // message_delta carries the finish (tool_use -> tool_calls); message_stop
+    // is a bare terminator and must not emit a second finish_reason.
+    const delta = anthropicStreamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" } }, "m");
+    expect(delta!.choices[0].finish_reason).toBe("stop");
     const done = anthropicStreamEvent({ type: "message_stop" }, "m");
-    expect(done!.choices[0].finish_reason).toBe("stop");
+    expect(done!.choices[0].finish_reason).toBeNull();
     expect(anthropicStreamEvent({ type: "message_start" }, "m")).toBeNull();
   });
 });
