@@ -139,7 +139,7 @@ export class Store {
   private db: DatabaseSync;
   private dataDir: string;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, opts?: { busyTimeoutMs?: number }) {
     mkdirSync(dataDir, { recursive: true });
     this.dataDir = dataDir;
     // A staged restore (POST /api/backups/:name/restore) is applied here,
@@ -161,6 +161,13 @@ export class Store {
       }
     }
     this.db = new DatabaseSync(join(dataDir, "llmswitch.db"));
+    // v0.1.6: SQLite's default busy_timeout is 0 — a transient lock (a
+    // second reader connection, a backup, another writer) fails the write
+    // instantly with SQLITE_BUSY. 5000 ms lets a short-lived lock clear;
+    // a lock held longer than that still must not kill the gateway, so
+    // logUsage (below) never throws either. A single-row INSERT takes
+    // milliseconds, so 5 s is generous, not a hang risk.
+    this.db.exec(`PRAGMA busy_timeout = ${opts?.busyTimeoutMs ?? 5000}`);
     this.db.exec(SCHEMA);
     this.migrate();
   }
@@ -432,6 +439,12 @@ export class Store {
     }));
   }
 
+  /**
+   * Append a usage row. Never throws — logging must never break traffic.
+   * (v0.1.6: a SQLITE_BUSY here used to escape from a catch-block logUsage
+   * call and crash the whole gateway process; the row is dropped and the
+   * failure is reported on stderr instead.)
+   */
   logUsage(entry: {
     keyId: string | null;
     provider: string;
@@ -453,29 +466,35 @@ export class Store {
     /** true when token counts were locally estimated, not upstream-reported */
     usageEstimated?: boolean;
   }): void {
-    this.db
-      .prepare(
-        `INSERT INTO usage_log (ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd, account_id,
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO usage_log (ts, key_id, provider, model, prompt_tokens, completion_tokens, latency_ms, status, cost_usd, account_id,
          cached, reasoning_tokens, requested_model, error_kind, usage_estimated)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        Date.now(),
-        entry.keyId,
-        entry.provider,
-        entry.model,
-        entry.promptTokens,
-        entry.completionTokens,
-        entry.latencyMs,
-        entry.status,
-        entry.costUsd ?? 0,
-        entry.accountId ?? null,
-        entry.cached === true ? 1 : 0,
-        entry.reasoningTokens ?? 0,
-        entry.requestedModel ?? null,
-        entry.errorKind ?? null,
-        entry.usageEstimated === true ? 1 : 0,
+        )
+        .run(
+          Date.now(),
+          entry.keyId,
+          entry.provider,
+          entry.model,
+          entry.promptTokens,
+          entry.completionTokens,
+          entry.latencyMs,
+          entry.status,
+          entry.costUsd ?? 0,
+          entry.accountId ?? null,
+          entry.cached === true ? 1 : 0,
+          entry.reasoningTokens ?? 0,
+          entry.requestedModel ?? null,
+          entry.errorKind ?? null,
+          entry.usageEstimated === true ? 1 : 0,
+        );
+    } catch (err) {
+      console.error(
+        `[llmswitch] logUsage failed, usage row dropped (provider=${entry.provider} model=${entry.model} status=${entry.status}): ${(err as Error).message}`,
       );
+    }
   }
 
   /** USD spent by a key since the start of the current month (UTC). */
