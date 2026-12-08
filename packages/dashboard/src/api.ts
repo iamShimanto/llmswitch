@@ -675,6 +675,7 @@ export interface GatewayConfig {
   usage_retention_days: ConfigValue<number>;
   safeguards_classifier_model: ConfigValue<string>;
   safeguards_classifier_timeout_ms: ConfigValue<number>;
+  stream_idle_timeout_ms: ConfigValue<number>;
 }
 
 export interface EndpointEntry {
@@ -708,6 +709,7 @@ export interface ConfigPatch {
   usage_retention_days?: number;
   safeguards_classifier_model?: string | null;
   safeguards_classifier_timeout_ms?: number | null;
+  stream_idle_timeout_ms?: number | null;
 }
 
 export interface FanoutResult {

@@ -384,6 +384,23 @@ client, `CLAUDE_CODE_AUTO_MODE_SERVER=0` in Claude Code's environment
 turns it off there — that is a client workaround, not a fix, and
 Anthropic may remove the variable later.
 
+### Long streams and the idle timeout (v0.1.9)
+
+Streaming responses use an **idle timeout**, not a total-duration cap:
+the gateway aborts a stream only after it has been completely silent
+for the configured window (default **5 minutes**). Every upstream
+chunk resets the timer, so a long reasoning/generation that keeps
+producing data runs as long as it needs. While the model is silent,
+the gateway sends SSE heartbeats (`event: ping` for Anthropic clients,
+`: ping` comments for OpenAI-wire clients) every 15 seconds so
+proxies such as Cloudflare do not drop the connection.
+
+Configure it in **Settings → Routing** or with
+`LLMSWITCH_STREAM_IDLE_TIMEOUT_MS` (milliseconds, clamped to
+30000–1800000). Non-streaming requests keep a total timeout. A truly
+silent upstream longer than the idle window still aborts, with a clear
+`upstream stream idle timeout after Ns` error instead of a reset.
+
 ## 7. Updating
 
 ```bash

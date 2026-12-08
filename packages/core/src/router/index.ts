@@ -50,9 +50,15 @@ import {
 } from "./strategies.js";
 import { taskAwareOrder } from "./taskAware.js";
 import type { SafeguardsForward } from "../safeguards/types.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from "../executor/idleTimeout.js";
 
 export interface RouteOptions {
   strategy?: StrategyName;
+  /** Upstream timeout. Streaming: IDLE timeout — resets on headers and
+   *  every chunk, so total stream duration is unbounded while data
+   *  flows. Non-streaming: total timeout. Explicit values always win
+   *  (provider test, safeguards classifier); ingress passes the
+   *  admin-configured stream idle timeout for streaming chat routes. */
   timeoutMs?: number;
   fetchFn?: typeof fetch;
   /** conversation id for context-relay affinity (x-llmswitch-session) */
@@ -553,7 +559,7 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
   async function route(body: ChatCompletionRequest, opts: RouteOptions = {}): Promise<ExecuteResult> {
     const strategy = opts.strategy ?? "priority";
     const fetchFn = opts.fetchFn ?? fetch;
-    const timeoutMs = opts.timeoutMs ?? 120_000;
+    const timeoutMs = opts.timeoutMs ?? (body.stream === true ? DEFAULT_STREAM_IDLE_TIMEOUT_MS : 120_000);
 
     // Global system prompt (dashboard Endpoint page): prepend once —
     // combo/auto recursion re-enters route(), so skip when already first.

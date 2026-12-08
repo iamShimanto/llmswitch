@@ -1,5 +1,13 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-08: **v0.1.9 — long streams use an idle timeout.**
+> Streaming upstream timeout is no longer a 120s total cap: it resets
+> on headers and every chunk (default 300s idle, admin-configurable in
+> Settings → Routing / `LLMSWITCH_STREAM_IDLE_TIMEOUT_MS`), and SSE
+> heartbeats (`event: ping` / `: ping`) keep client/proxy connections
+> alive during silent reasoning. A stream silent past the idle window
+> aborts cleanly with a clear idle-timeout error.
+>
 > UPDATE 2026-12-08: **v0.1.8 — mid-stream failures can no longer crash
 > the gateway.** If an upstream stream throws after SSE headers were sent,
 > route catches used to call `res.status().json()`, throwing

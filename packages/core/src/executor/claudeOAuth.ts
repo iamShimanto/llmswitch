@@ -31,6 +31,7 @@ import { classifyStatus, UpstreamError, summarizeUpstreamBody } from "../router/
 import { anthropicStreamEvent, fromAnthropicResponse, toAnthropicRequest } from "../translator/anthropic.js";
 import type { ExecuteResult } from "./http.js";
 import type { SafeguardsForward } from "../safeguards/types.js";
+import { createIdleAbort } from "./idleTimeout.js";
 
 /* ------------------------------------------------------------------ *
  * Constants (ported from OmniRoute anthropicHeaders.ts)
@@ -157,11 +158,13 @@ export async function resolveClaudeCreds(
 /** Minimal Anthropic-SSE parser: yields text events for content_block_delta. */
 export async function* parseClaudeSSE(
   reader: ReadableStreamDefaultReader<Uint8Array>,
+  onChunk?: () => void,
 ): AsyncGenerator<Record<string, unknown>> {
   const decoder = new TextDecoder();
   let buf = "";
   for (;;) {
     const { done, value } = await reader.read();
+    if (value && value.byteLength > 0) onChunk?.();
     if (done) break;
     buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
     const parts = buf.split("\n\n");
@@ -217,41 +220,52 @@ export async function executeClaudeOAuth(
   };
   const started = Date.now();
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Streaming: idle timeout (reset on headers + every chunk), not a
+  // total-duration cap. Non-streaming stays a total timeout.
+  const streaming = body.stream === true;
+  const timeout = createIdleAbort(timeoutMs);
   let res: Response;
   try {
-    res = await fetchFn(url, { method: "POST", headers, body: JSON.stringify(reqBody), signal: ctrl.signal });
+    res = await fetchFn(url, { method: "POST", headers, body: JSON.stringify(reqBody), signal: timeout.signal });
   } catch (err) {
-    clearTimeout(timer);
+    timeout.clear();
+    if (timeout.timedOut) {
+      throw new UpstreamError("timeout", 0, timeout.timeoutMessage(streaming));
+    }
     throw new UpstreamError("timeout", 0, `claude network error: ${(err as Error).message}`);
   }
+  if (streaming) timeout.touch();
 
   if (res.status === 401 || res.status === 403) {
-    clearTimeout(timer);
     const text = await res.text().catch(() => "");
+    timeout.clear();
     throw new ClaudeAuthError(
       res.status,
       `claude auth failed (HTTP ${res.status}): ${text.slice(0, 200)} — refresh the session: llmswitch login claude`,
     );
   }
   if (!res.ok) {
-    clearTimeout(timer);
     const text = await res.text().catch(() => "");
+    timeout.clear();
     throw new UpstreamError(classifyStatus(res.status), res.status, summarizeUpstreamBody(res.status, text).replace(/^upstream/, "claude upstream"));
   }
 
   const latencyMs = Date.now() - started;
 
-  if (body.stream === true && res.body) {
+  if (streaming && res.body) {
     const gen = (async function* () {
       try {
-        for await (const ev of parseClaudeSSE(res.body!.getReader())) {
+        for await (const ev of parseClaudeSSE(res.body!.getReader(), () => timeout.touch())) {
           const chunk = anthropicStreamEvent(ev, model);
           if (chunk) yield chunk;
         }
+      } catch (err) {
+        if (timeout.timedOut) {
+          throw new UpstreamError("timeout", 0, timeout.timeoutMessage(true));
+        }
+        throw err;
       } finally {
-        clearTimeout(timer);
+        timeout.clear();
         try {
           await res.body!.cancel();
         } catch {
@@ -262,8 +276,11 @@ export async function executeClaudeOAuth(
     return { stream: gen as ExecuteResult["stream"], providerId: "claude", model, latencyMs, quota: null };
   }
 
-  clearTimeout(timer);
   const json = (await res.json().catch(() => null)) as any;
+  timeout.clear();
+  if (timeout.timedOut) {
+    throw new UpstreamError("timeout", 0, timeout.timeoutMessage(false));
+  }
   if (!json) throw new UpstreamError("server_error", res.status, "invalid JSON from claude");
   const response: ChatCompletionResponse = fromAnthropicResponse(json, model);
   return {
