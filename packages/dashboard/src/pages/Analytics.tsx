@@ -17,11 +17,11 @@ function fmtTokens(n: number): string {
 }
 
 const RANGES = [
-  { id: 1, label: "1D" },
-  { id: 7, label: "7D" },
-  { id: 30, label: "30D" },
-  { id: 90, label: "90D" },
-  { id: 3650, label: "All" },
+  { id: 1, label: "1D", hint: "rolling 24 hours" },
+  { id: 7, label: "7D", hint: "last 7 days (UTC)" },
+  { id: 30, label: "30D", hint: "last 30 days (UTC)" },
+  { id: 90, label: "90D", hint: "last 90 days (UTC)" },
+  { id: 3650, label: "All", hint: "all time" },
 ];
 
 function KpiCard({
@@ -143,12 +143,17 @@ function Overview() {
 
       {error && <p className="mb-4 text-red-400">{error}</p>}
 
+      <p className="mb-4 text-xs text-zinc-500">
+        Window: {RANGES.find((r) => r.id === days)?.hint}
+        {data?.allTime ? ` · ${data.allTime.requests.toLocaleString()} requests all time (${data.allTime.errors.toLocaleString()} errors)` : ""}
+      </p>
+
       {/* KPI cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <KpiCard
           label="Total tokens"
           value={fmtTokens(totalTokens)}
-          sub={`${(totals?.requests ?? 0).toLocaleString()} Requests`}
+          sub={`${(totals?.requests ?? 0).toLocaleString()} Requests · ${(totals?.cachedRequests ?? 0).toLocaleString()} cached`}
         />
         <KpiCard label="Input tokens" value={fmtTokens(totals?.inputTokens ?? 0)} accent="text-rose-400" />
         <KpiCard label="Output tokens" value={fmtTokens(totals?.outputTokens ?? 0)} accent="text-emerald-400" />
@@ -177,6 +182,10 @@ function Overview() {
             <div className="flex items-center justify-between">
               <span className="text-zinc-400">Errors</span>
               <span className="font-semibold text-red-400">{totals?.errors ?? 0}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-400">Cached requests</span>
+              <span className="font-semibold text-emerald-400">{totals?.cachedRequests ?? 0}</span>
             </div>
           </div>
         </div>
@@ -257,6 +266,7 @@ function Overview() {
               <span className="text-zinc-400">
                 {p.requests.toLocaleString()} req · {fmtTokens(p.inputTokens + p.outputTokens)} tok · $
                 {p.costUsd.toFixed(4)} · {Math.round(p.avgLatencyMs)} ms
+                {p.cachedRequests > 0 && <span className="text-emerald-400"> · {p.cachedRequests} cached</span>}
                 {p.errors > 0 && <span className="text-red-400"> · {p.errors} err</span>}
               </span>
             </div>

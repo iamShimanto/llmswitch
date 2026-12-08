@@ -31,6 +31,7 @@ import type {
 import { contentText } from "../providers/types.js";
 import { UpstreamError } from "../router/errors.js";
 import type { ExecuteResult } from "./http.js";
+import { estimatePromptTokens, estimateTextTokens } from "../usage/estimate.js";
 import { makeDuckDuckGoFeSignals, solveDuckDuckGoChallenge } from "./ddgChallenge.js";
 
 
@@ -435,6 +436,7 @@ export async function executeDuckDuckGoChat(
     if (model === DDG_IMAGE_MODEL) {
       const prompt = contentText([...body.messages].reverse().find((m) => m.role === "user")?.content);
       const img = await executeDuckDuckGoImage(provider, prompt, fetchFn, timeoutMs, solve);
+      const promptTokens = estimateTextTokens(prompt);
       const response: ChatCompletionResponse = {
         id: "chatcmpl-ddg",
         model,
@@ -445,9 +447,11 @@ export async function executeDuckDuckGoChat(
             finish_reason: "stop",
           },
         ],
-        usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        // Web UI reports no token counts — estimate the prompt locally
+        // (never a silent 0/0); images have no text completion.
+        usage: { prompt_tokens: promptTokens, completion_tokens: 0, total_tokens: promptTokens },
       };
-      return { response, providerId: provider.id, model, latencyMs: Date.now() - started, quota: null };
+      return { response, providerId: provider.id, model, latencyMs: Date.now() - started, quota: null, usageEstimated: true };
     }
 
     const session = await openDdgSession(base, fetchFn, ctrl, solve);
@@ -518,15 +522,19 @@ export async function executeDuckDuckGoChat(
       return { stream: gen, providerId: provider.id, model, latencyMs, quota: null };
     }
 
+    const promptTokens = estimatePromptTokens(body.messages);
+    const completionTokens = estimateTextTokens(fullText);
     const response: ChatCompletionResponse = {
       id: "chatcmpl-ddg",
       model,
       choices: [
         { index: 0, message: { role: "assistant", content: fullText }, finish_reason: "stop" },
       ],
-      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      // DuckDuckGo's web UI reports no token counts — estimate locally
+      // (never a silent 0/0).
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
     };
-    return { response, providerId: provider.id, model, latencyMs, quota: null };
+    return { response, providerId: provider.id, model, latencyMs, quota: null, usageEstimated: true };
   } catch (err) {
     if (err instanceof UpstreamError) throw err;
     throw new UpstreamError("server_error", 0, `duckduckgo network error: ${(err as Error).message}`);

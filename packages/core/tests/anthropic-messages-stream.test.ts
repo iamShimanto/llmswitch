@@ -174,9 +174,15 @@ describe("/v1/messages streaming tool_use", () => {
       partial_json: '"/tmp/claude-smoke-gw.txt","content":"SMOKE-OK"}',
     });
     expect(events[6].data).toEqual({ type: "content_block_stop", index: 1 });
-    // stop_reason tool_use and NO invented usage (no usage chunk arrived).
+    // stop_reason tool_use; with no upstream usage chunk the gateway
+    // sends locally-estimated usage (v0.1.5) instead of omitting it —
+    // the client and the log row must agree, and a successful stream
+    // must never report 0/0.
     expect(events[7].data.delta).toEqual({ stop_reason: "tool_use", stop_sequence: null });
-    expect(events[7].data).not.toHaveProperty("usage");
+    expect(events[7].data.usage.input_tokens).toBeGreaterThan(0);
+    expect(events[7].data.usage.output_tokens).toBeGreaterThan(0);
+    // message_start carries the same estimated input count (not 0).
+    expect(events[0].data.message.usage.input_tokens).toBeGreaterThan(0);
     // The router received the tools (request conversion, not just SSE shape).
     expect(seenBodies).toHaveLength(1);
     expect(seenBodies[0].tools).toEqual([
@@ -251,7 +257,7 @@ describe("/v1/messages streaming tool_use", () => {
     expect(events.find((e) => e.event === "message_delta")!.data.delta.stop_reason).toBe("end_turn");
   });
 
-  it("forwards real usage when the final chunk carries it, omits it otherwise", async () => {
+  it("forwards real usage when the final chunk carries it", async () => {
     const base = { id: "c", object: "chat.completion.chunk", created: 1, model: "stub-gpt" };
     nextChunks = [
       { ...base, choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: null }] },

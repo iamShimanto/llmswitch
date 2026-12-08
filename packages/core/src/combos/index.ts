@@ -28,11 +28,15 @@ export interface Combo {
 export interface ComboStepResult {
   step: number;
   model: string;
+  /** model the router actually resolved to (may differ from `model` on fallback) */
+  resolvedModel: string;
   providerId: string;
   output: string;
   latencyMs: number;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   costUsd: number;
+  cached: boolean;
+  usageEstimated: boolean;
 }
 
 export interface ComboRunResult {
@@ -81,11 +85,14 @@ export async function runCombo(combo: Combo, input: string, router: Router): Pro
     results.push({
       step: i + 1,
       model: step.model,
+      resolvedModel: r.model,
       providerId: r.providerId,
       output,
       latencyMs: r.latencyMs,
       usage,
       costUsd: costUsd(r.providerId, r.model, usage.prompt_tokens, usage.completion_tokens),
+      cached: r.cached === true,
+      usageEstimated: r.usageEstimated === true,
     });
     current = output;
   }

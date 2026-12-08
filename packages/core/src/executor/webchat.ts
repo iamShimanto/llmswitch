@@ -25,6 +25,7 @@ import type {
 import { contentText } from "../providers/types.js";
 import { UpstreamError } from "../router/errors.js";
 import type { ExecuteResult } from "./http.js";
+import { estimatePromptTokens, estimateTextTokens } from "../usage/estimate.js";
 
 export const WEBCHAT_PROVIDER_IDS: ReadonlySet<string> = new Set(WEBCHAT_DRIVER_IDS);
 
@@ -164,13 +165,16 @@ export async function executeWebChatChat(
   } catch (err) {
     throw toUpstreamError(id, err);
   }
+  const promptTokens = estimatePromptTokens(messages as never);
+  const completionTokens = estimateTextTokens(text);
   const response: ChatCompletionResponse = {
     id: `chatcmpl-${Date.now()}`,
     model,
     choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    // Web drivers report no token counts — estimate locally (never 0/0).
+    usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
   };
-  return { response, providerId: id, model, latencyMs: Date.now() - started, quota: null };
+  return { response, providerId: id, model, latencyMs: Date.now() - started, quota: null, usageEstimated: true };
 }
 
 /** Providers whose web driver can generate images (ChatGPT web, via the browser bridge). */

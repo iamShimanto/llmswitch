@@ -4,6 +4,7 @@ import type {
 } from "../providers/types.js";
 import type { ExecuteResult } from "../executor/http.js";
 import type { RouteOptions } from "../router/index.js";
+import { reasoningTokensOfResponse } from "../usage/estimate.js";
 
 export interface FanoutResult {
   providerId: string;
@@ -14,6 +15,9 @@ export interface FanoutResult {
   latencyMs: number;
   promptTokens?: number;
   completionTokens?: number;
+  reasoningTokens?: number;
+  /** True when token counts were locally estimated, not upstream-reported. */
+  usageEstimated?: boolean;
   /** True when the model returned no final text — `text` is a reasoning excerpt. */
   reasoningOnly?: boolean;
 }
@@ -93,6 +97,8 @@ export async function fanout(
         latencyMs,
         promptTokens: result.response?.usage.prompt_tokens,
         completionTokens: result.response?.usage.completion_tokens,
+        reasoningTokens: result.response ? reasoningTokensOfResponse(result.response) : 0,
+        usageEstimated: result.usageEstimated === true || undefined,
       };
     } catch (err) {
       return {

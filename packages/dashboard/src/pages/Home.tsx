@@ -34,8 +34,12 @@ export default function Home() {
     api.logs({ limit: 8 }).then((r) => setLogs(r.logs)).catch(() => {});
   }, []);
 
-  const calls = providers.reduce((s, p) => s + p.stats.calls, 0);
-  const errors = providers.reduce((s, p) => s + p.stats.errors, 0);
+  // Honest headline (F9): the ALL-rows total from analyticsSummary —
+  // the old headline summed connected providers only and hid the "-"
+  // error rows, showing a 10% error rate against a true ~81%.
+  const allTime = analytics?.allTime;
+  const calls = allTime?.requests ?? 0;
+  const errors = allTime?.errors ?? 0;
   const errRate = calls > 0 ? ((errors / calls) * 100).toFixed(1) : "0";
   const tot = analytics?.totals;
   const series = (analytics?.series ?? []).slice(-14);
@@ -52,8 +56,8 @@ export default function Home() {
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Stat label="Connected providers" value={providers.length} />
-        <Stat label="Total requests" value={calls} sub={today ? `${today.requests} today` : undefined} />
-        <Stat label="Errors" value={errors} sub={`${errRate}% error rate`} />
+        <Stat label="Total requests" value={allTime ? calls.toLocaleString() : "…"} sub={today ? `${today.requests} today (UTC) · all time` : "all time"} />
+        <Stat label="Errors" value={allTime ? errors.toLocaleString() : "…"} sub={`${errRate}% error rate (all time)`} />
         <Stat
           label="Spent this month"
           value={monthSpend != null ? `$${monthSpend.toFixed(4)}` : "…"}
@@ -83,15 +87,19 @@ export default function Home() {
           </div>
           <div className="flex h-28 items-end gap-1">
             {series.map((d) => (
-              <div key={d.day} className="group flex min-w-0 flex-1 flex-col items-center gap-1">
+              <div key={d.day} className="group flex h-full min-w-0 flex-1 flex-col items-center gap-1">
                 <span className="text-[10px] text-zinc-500 opacity-0 transition group-hover:opacity-100">
                   {d.requests}
                 </span>
-                <div
-                  className={`w-full rounded-t ${d.errors > 0 && d.requests > 0 ? "bg-amber-500/80" : "bg-emerald-500/80"}`}
-                  style={{ height: `${Math.max(4, (d.requests / maxReq) * 100)}%` }}
-                  title={`${d.day}: ${d.requests} requests, ${d.errors} errors`}
-                />
+                {/* The bar needs a definite-height track: a % height against
+                    the auto-height flex column used to compute to 0px. */}
+                <div className="flex w-full flex-1 items-end">
+                  <div
+                    className={`w-full rounded-t ${d.errors > 0 && d.requests > 0 ? "bg-amber-500/80" : "bg-emerald-500/80"}`}
+                    style={{ height: `${Math.max(4, (d.requests / maxReq) * 100)}%` }}
+                    title={`${d.day}: ${d.requests} requests, ${d.errors} errors`}
+                  />
+                </div>
                 <span className="truncate text-[9px] text-zinc-600">{d.day.slice(5)}</span>
               </div>
             ))}
@@ -131,13 +139,19 @@ export default function Home() {
           {topModels.length === 0 ? (
             <p className="text-sm text-zinc-500">No requests yet.</p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="w-full table-fixed text-sm">
+              <colgroup>
+                <col className="w-[54%]" />
+                <col className="w-[15%]" />
+                <col className="w-[15%]" />
+                <col className="w-[16%]" />
+              </colgroup>
               <tbody>
                 {topModels.map((m) => (
                   <tr key={`${m.provider}:${m.model}`} className="border-b border-zinc-800/60 last:border-0">
-                    <td className="max-w-0 truncate py-2 pr-2">
-                      <span className="font-mono text-xs">{m.model}</span>
-                      <span className="block text-[11px] text-zinc-500">{m.provider}</span>
+                    <td className="truncate py-2 pr-2">
+                      <span className="block truncate font-mono text-xs">{m.model}</span>
+                      <span className="block truncate text-[11px] text-zinc-500">{m.provider}</span>
                     </td>
                     <td className="py-2 text-right text-zinc-400">{m.requests} req</td>
                     <td className="py-2 text-right text-zinc-400">{fmtTokens(m.tokens)} tok</td>

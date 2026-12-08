@@ -231,7 +231,7 @@ export const en: Record<string, string> = {
   "nav.endpoint": "API Endpoint",
   "nav.live": "Live",
   "live.title": "Live requests",
-  "live.today": "Today",
+  "live.today": "Today (UTC)",
   "live.streaming": "Streaming",
   "live.reconnecting": "Reconnecting…",
   "live.filterPlaceholder": "Filter provider / model / status…",

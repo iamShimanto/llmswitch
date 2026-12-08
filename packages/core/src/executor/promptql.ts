@@ -35,6 +35,7 @@ import type {
 import { contentText } from "../providers/types.js";
 import { UpstreamError } from "../router/errors.js";
 import type { ExecuteResult } from "./http.js";
+import { estimateTextTokens } from "../usage/estimate.js";
 
 export const PROMPTQL_GRAPHQL_URL = "https://data.prompt.ql.app/promptql/playground-v2-hge/v1/graphql";
 export const PROMPTQL_USER_AGENT =
@@ -348,12 +349,17 @@ export async function executePromptQlChat(
   });
   const latencyMs = Date.now() - started;
 
-  const finish = (t: string): ChatCompletionResponse => ({
-    id: `chatcmpl-${Date.now()}`,
-    model,
-    choices: [{ index: 0, message: { role: "assistant", content: t }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
-  });
+  const finish = (t: string): ChatCompletionResponse => {
+    const promptTokens = estimateTextTokens(message);
+    const completionTokens = estimateTextTokens(t);
+    return {
+      id: `chatcmpl-${Date.now()}`,
+      model,
+      choices: [{ index: 0, message: { role: "assistant", content: t }, finish_reason: "stop" }],
+      // Prompt.ql reports no token counts — estimate locally (never 0/0).
+      usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
+    };
+  };
 
   if (body.stream === true) {
     // The agent API is request/response only; emit one final chunk.
@@ -367,5 +373,5 @@ export async function executePromptQlChat(
     })();
     return { stream: gen, providerId: "promptql", model, latencyMs, quota: null };
   }
-  return { response: finish(text), providerId: "promptql", model, latencyMs, quota: null };
+  return { response: finish(text), providerId: "promptql", model, latencyMs, quota: null, usageEstimated: true };
 }

@@ -174,7 +174,7 @@ export function createServer(
           strategy: "history",
           status: u.status === "ok" ? "ok" : "error",
           latencyMs: u.latencyMs,
-          cached: false,
+          cached: u.cached === true,
           promptTokens: u.promptTokens,
           completionTokens: u.completionTokens,
           costUsd: u.costUsd,

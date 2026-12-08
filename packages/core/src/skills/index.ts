@@ -97,6 +97,8 @@ export interface SkillRunResult {
   latencyMs: number;
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   costUsd: number;
+  cached: boolean;
+  usageEstimated: boolean;
 }
 
 export class SkillRegistry {
@@ -189,6 +191,8 @@ export class SkillRegistry {
       latencyMs: r.latencyMs,
       usage,
       costUsd: costUsd(r.providerId, r.model, usage.prompt_tokens, usage.completion_tokens),
+      cached: r.cached === true,
+      usageEstimated: r.usageEstimated === true,
     };
   }
 }
