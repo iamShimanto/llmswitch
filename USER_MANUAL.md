@@ -341,6 +341,49 @@ own error — a Test failure never hides behind another provider's error.
   for and the one that actually served it, so a fallback success is never
   misattributed to the fallback provider's default model.
 
+### Claude Code Auto Mode safeguards (v0.1.7)
+
+Claude Code's Auto Mode asks the server to safety-check pending tool
+calls (shell commands, file writes, network actions) as part of each
+`/v1/messages` request: it sends a `safeguards` field plus a
+`dangerous-tool-use-…` value in the `anthropic-beta` header, and
+expects `safeguard_results` back. LLMSwitch now answers that check:
+
+- **Anthropic upstreams** (Anthropic API key, Claude OAuth): the
+  `safeguards` field and your `anthropic-beta` header are forwarded
+  unchanged and Anthropic's own verdicts are preserved.
+- **Every other model** (NVIDIA, Groq, combos, …): the gateway runs a
+  **classifier model** itself and returns real per-tool-call verdicts
+  (`not_flagged`, or `flagged` with a one-sentence explanation).
+  Verdicts are never faked — if the classifier times out or fails, the
+  call is reported `unavailable` and Claude Code asks you instead.
+
+Configure it in **Settings → Security**, or with
+`LLMSWITCH_SAFEGUARDS_CLASSIFIER_MODEL`:
+
+- `auto` (default): `groq:openai/gpt-oss-120b` when Groq is connected,
+  otherwise the session model you are already using.
+- `off`: report the check as `unsupported` (Claude Code falls back to
+  its own classifier requests / approval prompts).
+- An exact model or combo, e.g. `groq:openai/gpt-oss-120b`. If that
+  model is not served, the check reports `unsupported` — it is never
+  silently swapped for another model.
+
+`LLMSWITCH_SAFEGUARDS_CLASSIFIER_TIMEOUT_MS` (default `30000`) caps how
+long the gateway waits for a verdict; the same setting is on the
+Settings page. Classifier calls are logged as their own usage rows
+under your gateway key.
+
+> **Privacy:** the classifier model sees a trimmed conversation (no
+> system prompt, no thinking) plus the pending tool calls and recent
+> tool results. Pick a classifier model/provider you trust with that
+> content.
+
+If you ever need to bypass server-side review temporarily on the
+client, `CLAUDE_CODE_AUTO_MODE_SERVER=0` in Claude Code's environment
+turns it off there — that is a client workaround, not a fix, and
+Anthropic may remove the variable later.
+
 ## 7. Updating
 
 ```bash

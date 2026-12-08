@@ -246,6 +246,11 @@ export function fromAnthropicResponse(json: any, model: string): ChatCompletionR
       completion_tokens: json.usage?.output_tokens ?? 0,
       total_tokens: (json.usage?.input_tokens ?? 0) + (json.usage?.output_tokens ?? 0),
     },
+    // Preserve upstream safeguards verdicts (Claude Code Auto Mode);
+    // dropping them is exactly what broke server-side review.
+    ...(json.safeguard_results !== undefined
+      ? { safeguard_results: json.safeguard_results }
+      : {}),
   };
 }
 
@@ -334,6 +339,10 @@ export function anthropicStreamEvent(data: any, model: string): Record<string, u
         total_tokens: (data.usage.input_tokens ?? 0) + (data.usage.output_tokens ?? 0),
       };
     }
+    // Safeguards verdicts ride inside the final message_delta's delta
+    // (some upstreams put them top-level) — preserve for the ingress.
+    const safeguardResults = data.delta?.safeguard_results ?? data.safeguard_results;
+    if (safeguardResults !== undefined) chunk.safeguard_results = safeguardResults;
     return chunk;
   }
   if (data.type === "message_stop") {

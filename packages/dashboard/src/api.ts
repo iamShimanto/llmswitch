@@ -587,7 +587,7 @@ export interface BatchJob {
 
 export interface ConfigValue<T> {
   value: T;
-  source: "db" | "env";
+  source: "db" | "env" | "default";
 }
 
 export interface ProviderAccount {
@@ -673,6 +673,8 @@ export interface GatewayConfig {
   global_system_prompt: ConfigValue<string>;
   global_system_prompt_enabled: ConfigValue<boolean>;
   usage_retention_days: ConfigValue<number>;
+  safeguards_classifier_model: ConfigValue<string>;
+  safeguards_classifier_timeout_ms: ConfigValue<number>;
 }
 
 export interface EndpointEntry {
@@ -704,6 +706,8 @@ export interface ConfigPatch {
   global_system_prompt?: string | null;
   global_system_prompt_enabled?: boolean;
   usage_retention_days?: number;
+  safeguards_classifier_model?: string | null;
+  safeguards_classifier_timeout_ms?: number | null;
 }
 
 export interface FanoutResult {

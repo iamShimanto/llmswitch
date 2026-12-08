@@ -30,7 +30,7 @@ const STRATEGIES = [
 
 const COMPRESSION_MODES = ["caveman", "rtk", "stacked"];
 
-function Source({ source }: { source: "db" | "env" }) {
+function Source({ source }: { source: "db" | "env" | "default" }) {
   return (
     <span
       title={source === "db" ? "Set via dashboard (stored in SQLite)" : "From environment / default"}
@@ -77,6 +77,8 @@ export default function Settings() {
   const [webhook, setWebhook] = useState("");
   const [budgetAction, setBudgetAction] = useState<"warn" | "block">("warn");
   const [globalBudget, setGlobalBudget] = useState("");
+  const [safeguardsModel, setSafeguardsModel] = useState("auto");
+  const [safeguardsTimeout, setSafeguardsTimeout] = useState("30000");
   const [theme, setTheme] = useState<Theme>("dark");
 
   const load = () => {
@@ -91,6 +93,8 @@ export default function Settings() {
         setBudgetAction(c.budget_action.value === "block" ? "block" : "warn");
         setGlobalBudget(c.global_budget_usd.value != null ? String(c.global_budget_usd.value) : "");
         setRetentionDays(String(c.usage_retention_days?.value ?? 180));
+        setSafeguardsModel(c.safeguards_classifier_model?.value ?? "auto");
+        setSafeguardsTimeout(String(c.safeguards_classifier_timeout_ms?.value ?? 30000));
       })
       .catch((e) => setError(String(e)));
   };
@@ -111,6 +115,8 @@ export default function Settings() {
       alert_webhook_url: webhook.trim() || null,
       budget_action: budgetAction,
       global_budget_usd: globalBudget.trim() ? Number(globalBudget) : null,
+      safeguards_classifier_model: safeguardsModel.trim() || "auto",
+      safeguards_classifier_timeout_ms: Number(safeguardsTimeout) || 30000,
     };
     if (patch.global_budget_usd != null && !(patch.global_budget_usd > 0)) {
       setError(t("settings.budgetPositive"));
@@ -227,6 +233,33 @@ export default function Settings() {
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={piiRedact} onChange={(e) => setPiiRedact(e.target.checked)} className="h-4 w-4" />{t("common.piiHint")}</label>
             <p className={hint}>{t("common.onByDefault")}</p>
+          </div>
+          <div className={row}>
+            <label className={label}>
+              {t("settings.safeguardsTitle")}
+              <Source source={cfg.safeguards_classifier_model?.source ?? "default"} />
+            </label>
+            <input
+              value={safeguardsModel}
+              onChange={(e) => setSafeguardsModel(e.target.value)}
+              placeholder="auto"
+              className={input}
+            />
+            <p className={hint}>{t("settings.safeguardsHint")}</p>
+            <p className="mt-2 text-xs text-amber-400">{t("settings.safeguardsWarning")}</p>
+            <label className={`${label} mt-3`}>
+              {t("settings.safeguardsTimeout")}
+              <Source source={cfg.safeguards_classifier_timeout_ms?.source ?? "default"} />
+            </label>
+            <input
+              type="number"
+              min={1000}
+              max={120000}
+              step={1000}
+              value={safeguardsTimeout}
+              onChange={(e) => setSafeguardsTimeout(e.target.value)}
+              className={input}
+            />
           </div>
           <div className={row}>
             <h2 className="mb-2 font-semibold">🔒 {t("settings.dashboardPassword")}</h2>

@@ -49,6 +49,7 @@ import {
   type StrategyName,
 } from "./strategies.js";
 import { taskAwareOrder } from "./taskAware.js";
+import type { SafeguardsForward } from "../safeguards/types.js";
 
 export interface RouteOptions {
   strategy?: StrategyName;
@@ -72,6 +73,11 @@ export interface RouteOptions {
    *  pinned provider is the whole chain (its own accounts still
    *  rotate). Real traffic keeps its fallback behavior. */
   pinProvider?: boolean;
+  /** Claude Code safeguards pair. Forwarded unchanged ONLY to the
+   *  Anthropic API-key provider and Claude OAuth (they evaluate it);
+   *  every other upstream never sees it — the ingress classifier does.
+   *  Presence also bypasses the prompt cache: verdicts must be fresh. */
+  safeguards?: SafeguardsForward;
 }
 
 export type RouterEvent =
@@ -172,6 +178,7 @@ async function runDedicated(
   fetchFn: typeof fetch,
   timeoutMs: number,
   accountId: string | null,
+  safeguards?: SafeguardsForward,
 ): Promise<ExecuteResult | null> {
   // Vision gate: dedicated transports that cannot carry image parts fail
   // fast with a typed client error instead of silently dropping the image
@@ -212,7 +219,7 @@ async function runDedicated(
     return executeAntigravityChat(provider, model, body, fetchFn, timeoutMs, process.env, "antigravity", accountId);
   }
   if (provider.id === "claude") {
-    return executeClaudeOAuthChat(provider, model, body, fetchFn, timeoutMs, process.env, accountId);
+    return executeClaudeOAuthChat(provider, model, body, fetchFn, timeoutMs, process.env, accountId, safeguards);
   }
   if (provider.id === "codex") {
     return executeCodexOAuthChat(provider, model, body, fetchFn, timeoutMs, process.env, accountId);
@@ -281,7 +288,12 @@ async function executeWithRotation(
   timeoutMs: number,
   hooks?: AccountHooks,
   forceAccountId?: string,
+  safeguards?: SafeguardsForward,
 ): Promise<ExecuteResult> {
+  // Only Anthropic itself evaluates safeguards; third-party
+  // Anthropic-wire clones may 400 on the field, so they never get it.
+  const fwd =
+    provider.id === "anthropic" || provider.id === "claude" ? safeguards : undefined;
   const accountStrategy = hooks?.strategy(provider.id) ?? "round-robin";
   const capped = hooks?.capped?.(provider.id) ?? new Set<string>();
   const sessionAccounts = (provider.accounts ?? []).filter((a) => a.kind === "session");
@@ -292,7 +304,7 @@ async function executeWithRotation(
     // Pinned session account: try ONLY that account; its failure is final
     // for this provider so combo fall-through can move to the next target.
     try {
-      const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, forceAccountId);
+      const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, forceAccountId, fwd);
       if (r !== null) {
         hooks?.record(forceAccountId, true);
         return { ...r, accountId: forceAccountId };
@@ -325,7 +337,7 @@ async function executeWithRotation(
     let dedicated = false;
     for (const acct of candidates) {
       try {
-        const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, acct);
+        const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, acct, fwd);
         if (r === null) break; // generic key provider — session rows don't apply
         dedicated = true;
         if (acct) hooks?.record(acct, true);
@@ -345,7 +357,7 @@ async function executeWithRotation(
     }
     if (dedicated) throw firstAcctErr ?? lastErr ?? new Error("all provider accounts failed");
   } else {
-    const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, null);
+    const r = await runDedicated(provider, model, body, fetchFn, timeoutMs, null, fwd);
     if (r !== null) return { ...r, accountId: null };
   }
 
@@ -378,7 +390,7 @@ async function executeWithRotation(
     const keyed = key === provider.apiKey ? provider : { ...provider, apiKey: key };
     const acctId = provider.keyAccounts?.get(key) ?? null;
     try {
-      const result = await executeProvider(keyed, model, body, fetchFn, timeoutMs);
+      const result = await executeProvider(keyed, model, body, fetchFn, timeoutMs, fwd);
       pool.reportSuccess(key);
       if (acctId) hooks?.record(acctId, true);
       return { ...result, accountId: acctId };
@@ -678,7 +690,7 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
 
       // caching v2: namespaced per gateway key; streaming requests are
       // served from cache too (stored response replayed as chunks)
-      const useCache = !opts.bypassCache;
+      const useCache = !opts.bypassCache && !opts.safeguards;
       const ns = opts.cacheNamespace ?? "";
       const cacheKey = useCache && cache ? cache.key(provider.id, model, attemptBody, ns) : null;
       const semScope = useCache && semantic ? SemanticCache.scopeFor(ns, provider.id, model, attemptBody.messages as never) : null;
@@ -724,7 +736,7 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
           pools.set(provider.id, pool);
           poolSigs.set(provider.id, sig);
         }
-        const result = await executeWithRotation(pool, provider, model, attemptBody, fetchFn, timeoutMs, accountHooks, opts.forceAccountId);
+        const result = await executeWithRotation(pool, provider, model, attemptBody, fetchFn, timeoutMs, accountHooks, opts.forceAccountId, opts.safeguards);
         breaker.recordSuccess(provider.id, model);
         if (emulate && result.response) {
           const tc = parseEmulatedToolCall(result.response.choices[0]?.message.content ?? "");
@@ -741,13 +753,13 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
         // store successes in the caches. Streaming responses are tapped:
         // chunks pass through untouched and the assembled response is
         // stored when the stream completes (a broken stream stores none).
-        if (!opts.bypassCache && result.response) {
+        if (!opts.bypassCache && !opts.safeguards && result.response) {
           if (cache && cacheKey) cache.set(cacheKey, result.response);
           if (semantic && semScope) {
             void semantic.add(semScope, SemanticCache.promptText(attemptBody.messages as never), result.response);
           }
         }
-        if (!opts.bypassCache && result.stream && (cacheKey || semScope)) {
+        if (!opts.bypassCache && !opts.safeguards && result.stream && (cacheKey || semScope)) {
           const promptText = SemanticCache.promptText(attemptBody.messages as never);
           result.stream = tapStream(result.stream, (assembled) => {
             if (cache && cacheKey) cache.set(cacheKey, assembled);

@@ -50,6 +50,20 @@ import type { AppConfig } from "../config.js";
 import { contentText, type ResolvedProvider } from "../providers/types.js";
 import { createRouter, type Router } from "../router/index.js";
 import { getCoreVersion } from "../version.js";
+import {
+  availableResults,
+  buildTranscript,
+  parseSafeguardsRequest,
+  resolveClassifierModel,
+  resolveClassifierTimeoutMs,
+  runSafeguardsClassifier,
+  unsupportedResults,
+  validateSafeguardResults,
+  type PendingToolCall,
+  type SafeguardResult,
+  type SafeguardsRequest,
+  type ToolUseVerdict,
+} from "../safeguards/index.js";
 import { isStrategyName, type StrategyName } from "../router/strategies.js";
 import type { Store } from "../store/db.js";
 import { registerMitmRoutes } from "../mitm/routes.js";
@@ -190,6 +204,142 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   function effCompressionDefault(): string | undefined {
     const o = store.getSetting("compression_default");
     return o && isCompressionMode(o) ? o : undefined;
+  }
+
+  // ---- Claude Code safeguards (Auto Mode server-side review) ----
+  function effSafeguardsClassifierModel(): string {
+    const db = store.getSetting("safeguards_classifier_model");
+    if (db != null && db.trim() !== "") return db;
+    return process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_MODEL ?? "auto";
+  }
+  function effSafeguardsTimeoutMs(): number {
+    return resolveClassifierTimeoutMs(
+      store.getSetting("safeguards_classifier_timeout_ms"),
+      process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_TIMEOUT_MS,
+    );
+  }
+
+  function unavailableResults(pending: PendingToolCall[]): SafeguardResult[] {
+    const verdicts: Record<string, ToolUseVerdict> = {};
+    for (const call of pending) verdicts[call.id] = { type: "unavailable", reason: "error" };
+    return availableResults(verdicts);
+  }
+
+  /**
+   * Produce safeguard_results for one /v1/messages response. Native
+   * Anthropic verdicts are preserved and skip the classifier; every
+   * other upstream gets real gateway-classifier verdicts. Failures map
+   * to unavailable/unsupported — never a faked not_flagged, and a
+   * logging failure never breaks the response (v0.1.6 contract).
+   */
+  async function evaluateSafeguards(args: {
+    request: SafeguardsRequest;
+    originalBody: Record<string, unknown>;
+    pending: PendingToolCall[];
+    requestedModel: string;
+    keyId: string | null;
+    strategy: StrategyName;
+    nativeResults?: unknown;
+    onWait?: () => void;
+  }): Promise<SafeguardResult[]> {
+    const native = validateSafeguardResults(args.nativeResults);
+    if (native) return native;
+    const resolution = resolveClassifierModel(
+      effSafeguardsClassifierModel(),
+      providers,
+      args.requestedModel,
+      store.listCombos().filter((c) => c.enabled !== false).map((c) => c.name),
+    );
+    if (resolution.kind === "unsupported") return unsupportedResults();
+    if (args.pending.length === 0) return availableResults({});
+
+    const verdicts: Record<string, ToolUseVerdict> = {};
+    const toClassify: PendingToolCall[] = [];
+    for (const call of args.pending) {
+      if (call.truncated) {
+        verdicts[call.id] = { type: "unavailable", reason: "truncated" };
+      } else if (JSON.stringify(call.input ?? {}).length > 8000) {
+        verdicts[call.id] = { type: "unavailable", reason: "input_too_long" };
+      } else {
+        toClassify.push(call);
+      }
+    }
+    if (toClassify.length === 0) return availableResults(verdicts);
+
+    args.onWait?.();
+    const classifierModel = resolution.model;
+    const startedClassifier = Date.now();
+    const outcome = await runSafeguardsClassifier({
+      route: (body, opts) =>
+        router.route(body, {
+          strategy: args.strategy,
+          bypassCache: opts.bypassCache,
+          timeoutMs: opts.timeoutMs,
+          cacheNamespace: args.keyId ?? "",
+        }),
+      model: classifierModel,
+      context: args.request.context,
+      transcript: buildTranscript(args.originalBody),
+      pending: toClassify,
+      timeoutMs: effSafeguardsTimeoutMs(),
+    });
+    Object.assign(verdicts, outcome.verdicts);
+
+    // Separate usage row under the same gateway key + inspector entry.
+    try {
+      const elapsed = Date.now() - startedClassifier;
+      if (outcome.usage) {
+        const cost = costUsd(
+          outcome.usage.providerId,
+          outcome.usage.model,
+          outcome.usage.promptTokens,
+          outcome.usage.completionTokens,
+        );
+        store.logUsage({
+          keyId: args.keyId, provider: outcome.usage.providerId, model: outcome.usage.model,
+          accountId: outcome.usage.accountId,
+          requestedModel: classifierModel,
+          promptTokens: outcome.usage.promptTokens,
+          completionTokens: outcome.usage.completionTokens,
+          latencyMs: outcome.usage.latencyMs, status: "ok", costUsd: cost,
+          cached: false, usageEstimated: outcome.usage.usageEstimated,
+        });
+        inspector.record({
+          keyId: args.keyId, provider: outcome.usage.providerId,
+          accountId: outcome.usage.accountId, model: outcome.usage.model,
+          strategy: args.strategy, status: "ok",
+          latencyMs: outcome.usage.latencyMs, cached: false,
+          promptTokens: outcome.usage.promptTokens,
+          completionTokens: outcome.usage.completionTokens, costUsd: cost,
+          request: truncateMessages(outcome.requestBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+          responsePreview: `[safeguards classifier] ${JSON.stringify(outcome.verdicts).slice(0, 400)}`,
+          fullBody: outcome.requestBody,
+        });
+      } else {
+        const prefix = classifierModel.includes(":") ? classifierModel.split(":")[0]! : "-";
+        store.logUsage({
+          keyId: args.keyId,
+          provider: providers.some((p) => p.id === prefix) ? prefix : "-",
+          model: classifierModel, requestedModel: classifierModel,
+          promptTokens: 0, completionTokens: 0, latencyMs: elapsed,
+          status: "error", errorKind: outcome.failure ?? "error",
+        });
+        inspector.record({
+          keyId: args.keyId,
+          provider: providers.some((p) => p.id === prefix) ? prefix : "-",
+          accountId: null, model: classifierModel,
+          strategy: args.strategy, status: "error",
+          latencyMs: elapsed, cached: false,
+          promptTokens: 0, completionTokens: 0, costUsd: 0,
+          request: truncateMessages(outcome.requestBody.messages, effPiiRedact() ? (t) => redactPii(t).text : undefined),
+          responsePreview: `[safeguards classifier] ${outcome.failure ?? "error"}: ${(outcome.errorMessage ?? "").slice(0, 300)}`,
+          fullBody: outcome.requestBody,
+        });
+      }
+    } catch {
+      /* logging must never break the response */
+    }
+    return availableResults(verdicts);
   }
 
   app.get("/healthz", (_req: Request, res: Response) => {
@@ -561,8 +711,23 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     const chatBody = fromAnthropicRequest(body);
     const strategy: StrategyName = effStrategy();
     const msgId = `msg_${randomBytes(12).toString("hex")}`;
+    // Claude Code Auto Mode server-side review: parse the request pair
+    // (safeguards field + anthropic-beta). Without it, behavior is
+    // exactly as before — no field forwarded, no results added.
+    const safeguardsRequest = parseSafeguardsRequest(body);
     try {
-      const result = await router.route(chatBody, { strategy, cacheNamespace: req.apiKey?.id ?? "" });
+      const result = await router.route(chatBody, {
+        strategy,
+        cacheNamespace: req.apiKey?.id ?? "",
+        ...(safeguardsRequest
+          ? {
+              safeguards: {
+                field: body.safeguards,
+                beta: req.header("anthropic-beta") ?? undefined,
+              },
+            }
+          : {}),
+      });
       if (result.stream) {
         res.writeHead(200, {
           "content-type": "text/event-stream",
@@ -598,7 +763,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           stopped.add(index);
           write("content_block_stop", { type: "content_block_stop", index });
         };
-        const toolBlocks = new Map<number, { id: string; name: string }>();
+        const toolBlocks = new Map<number, { id: string; name: string; args: string }>();
+        let nativeSafeguardResults: unknown;
         let stopReason = "end_turn";
         let sawFinish = false;
         let streamUsage: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown } | null = null;
@@ -607,6 +773,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         const toolArgs: string[] = [];
         for await (const chunk of result.stream) {
           const c = chunk as {
+            safeguard_results?: unknown;
             usage?: {
               prompt_tokens?: number;
               completion_tokens?: number;
@@ -633,6 +800,9 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           if (c.usage && typeof c.usage === "object") {
             streamUsage = c.usage;
           }
+          if (c.safeguard_results !== undefined) {
+            nativeSafeguardResults = c.safeguard_results;
+          }
           const choice = c.choices?.[0];
           if (!choice) continue;
           const delta = choice.delta;
@@ -658,7 +828,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
               }
               const id = tc.id ?? `toolu_${Date.now()}_${idx}`;
               const name = tc.function?.name ?? "";
-              toolBlocks.set(idx, { id, name });
+              toolBlocks.set(idx, { id, name, args: "" });
               nextIndex = Math.max(nextIndex, 2 + idx);
               write("content_block_start", {
                 type: "content_block_start",
@@ -666,8 +836,11 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
                 content_block: { type: "tool_use", id, name, input: {} },
               });
             }
+            const block = toolBlocks.get(idx)!;
+            if (!block.name && tc.function?.name) block.name = tc.function.name;
             const args = tc.function?.arguments;
             if (args) {
+              block.args += args;
               toolArgs.push(args);
               write("content_block_delta", {
                 type: "content_block_delta",
@@ -698,9 +871,59 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           toolArgsText: toolArgs.join(""),
           reasoningText,
         });
+        // Hold ONLY the final message_delta/message_stop until
+        // safeguards verdicts are ready; ping keepalives stop Claude
+        // Code's idle timeout tripping on a slow classifier.
+        let safeguardResults: SafeguardResult[] | undefined;
+        if (safeguardsRequest) {
+          const ordered = [...toolBlocks.entries()].sort((a, b) => a[0] - b[0]);
+          const pending: PendingToolCall[] = ordered.map(([, block], i) => {
+            let input: unknown = {};
+            let invalidArgs = false;
+            if (block.args.trim()) {
+              try {
+                input = JSON.parse(block.args);
+              } catch {
+                invalidArgs = true;
+              }
+            }
+            return {
+              id: block.id,
+              name: block.name,
+              input,
+              truncated:
+                invalidArgs ||
+                (stopReason === "max_tokens" && i === ordered.length - 1),
+            };
+          });
+          let pingTimer: ReturnType<typeof setInterval> | undefined;
+          try {
+            safeguardResults = await evaluateSafeguards({
+              request: safeguardsRequest,
+              originalBody: body,
+              pending,
+              requestedModel: String(body.model),
+              keyId: req.apiKey?.id ?? null,
+              strategy,
+              nativeResults: nativeSafeguardResults,
+              onWait: () => {
+                write("ping", { type: "ping" });
+                pingTimer = setInterval(() => write("ping", { type: "ping" }), 15_000);
+              },
+            });
+          } catch {
+            safeguardResults = unavailableResults(pending);
+          } finally {
+            if (pingTimer) clearInterval(pingTimer);
+          }
+        }
         const messageDelta: Record<string, unknown> = {
           type: "message_delta",
-          delta: { stop_reason: stopReason, stop_sequence: null },
+          delta: {
+            stop_reason: stopReason,
+            stop_sequence: null,
+            ...(safeguardResults ? { safeguard_results: safeguardResults } : {}),
+          },
           usage: {
             input_tokens: resolvedUsage.promptTokens,
             output_tokens: resolvedUsage.completionTokens,
@@ -773,7 +996,50 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
         fullBody: chatBody,
       });
-      res.json(toAnthropicResponse(r, body.model));
+      const anthropicResponse = toAnthropicResponse(r, body.model);
+      if (!safeguardsRequest) {
+        res.json(anthropicResponse);
+        return;
+      }
+      // Pending calls come from the exact blocks being returned, so
+      // verdict IDs always match (including the emulated fallback).
+      const returnedTools = (
+        anthropicResponse.content as Array<Record<string, unknown>>
+      ).filter((b) => b.type === "tool_use");
+      const pending: PendingToolCall[] = returnedTools.map((b, i) => {
+        const original = r.choices[0]?.message?.tool_calls?.find((tc) => tc.id === b.id);
+        let invalidArgs = false;
+        if (original?.function?.arguments?.trim()) {
+          try {
+            JSON.parse(original.function.arguments);
+          } catch {
+            invalidArgs = true;
+          }
+        }
+        return {
+          id: String(b.id),
+          name: String(b.name ?? ""),
+          input: b.input ?? {},
+          truncated:
+            invalidArgs ||
+            (r.choices[0]?.finish_reason === "length" && i === returnedTools.length - 1),
+        };
+      });
+      let safeguardResults: SafeguardResult[];
+      try {
+        safeguardResults = await evaluateSafeguards({
+          request: safeguardsRequest,
+          originalBody: body,
+          pending,
+          requestedModel: String(body.model),
+          keyId: req.apiKey?.id ?? null,
+          strategy,
+          nativeResults: result.safeguardResults,
+        });
+      } catch {
+        safeguardResults = unavailableResults(pending);
+      }
+      res.json({ ...anthropicResponse, safeguard_results: safeguardResults });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
@@ -2083,6 +2349,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     global_system_prompt: z.string().nullable().optional(),
     global_system_prompt_enabled: z.boolean().optional(),
     usage_retention_days: z.number().int().min(0).max(3650).optional(),
+    safeguards_classifier_model: z.string().max(200).nullable().optional(),
+    safeguards_classifier_timeout_ms: z.number().int().min(1000).max(120000).nullable().optional(),
   });
   function effectiveConfig() {
     const sStrategy = store.getSetting("strategy");
@@ -2126,6 +2394,22 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       usage_retention_days: {
         value: Number(store.getSetting("usage_retention_days") ?? 180),
         source: store.getSetting("usage_retention_days") ? "db" : "default",
+      },
+      safeguards_classifier_model: {
+        value: effSafeguardsClassifierModel(),
+        source: store.getSetting("safeguards_classifier_model")?.trim()
+          ? "db"
+          : process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_MODEL
+            ? "env"
+            : "default",
+      },
+      safeguards_classifier_timeout_ms: {
+        value: effSafeguardsTimeoutMs(),
+        source: store.getSetting("safeguards_classifier_timeout_ms")
+          ? "db"
+          : process.env.LLMSWITCH_SAFEGUARDS_CLASSIFIER_TIMEOUT_MS
+            ? "env"
+            : "default",
       },
     };
   }
@@ -2226,6 +2510,15 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         return;
       }
       store.setSetting("global_budget_usd", b.global_budget_usd != null ? String(b.global_budget_usd) : "");
+    }
+    if (b.safeguards_classifier_model !== undefined) {
+      store.setSetting("safeguards_classifier_model", b.safeguards_classifier_model?.trim() ?? "");
+    }
+    if (b.safeguards_classifier_timeout_ms !== undefined) {
+      store.setSetting(
+        "safeguards_classifier_timeout_ms",
+        b.safeguards_classifier_timeout_ms != null ? String(b.safeguards_classifier_timeout_ms) : "",
+      );
     }
     store.audit("config.update", null, "dashboard settings updated");
     res.json(effectiveConfig());

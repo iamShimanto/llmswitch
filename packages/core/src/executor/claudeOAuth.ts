@@ -30,6 +30,7 @@ import type {
 import { classifyStatus, UpstreamError, summarizeUpstreamBody } from "../router/errors.js";
 import { anthropicStreamEvent, fromAnthropicResponse, toAnthropicRequest } from "../translator/anthropic.js";
 import type { ExecuteResult } from "./http.js";
+import type { SafeguardsForward } from "../safeguards/types.js";
 
 /* ------------------------------------------------------------------ *
  * Constants (ported from OmniRoute anthropicHeaders.ts)
@@ -188,14 +189,32 @@ export async function executeClaudeOAuth(
   model: string,
   body: ChatCompletionRequest,
   creds: ClaudeCreds,
-  opts: { fetchFn?: typeof fetch; timeoutMs?: number; env?: NodeJS.ProcessEnv; baseUrl?: string } = {},
+  opts: {
+    fetchFn?: typeof fetch;
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    baseUrl?: string;
+    safeguards?: SafeguardsForward;
+  } = {},
 ): Promise<ExecuteResult> {
   const fetchFn = opts.fetchFn ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 120_000;
   const env = opts.env ?? process.env;
   const url = opts.baseUrl ?? CLAUDE_OAUTH_MESSAGES_URL;
   const headers = buildClaudeOAuthHeaders(creds.accessToken, env);
-  const reqBody = { ...toAnthropicRequest({ ...body, model }), stream: body.stream === true };
+  if (opts.safeguards?.beta) {
+    // Forward the client's anthropic-beta values (the safeguards pair)
+    // alongside the OAuth-required betas — dropping the client's value
+    // is what disabled Auto Mode's server-side review.
+    const have = new Set(headers["anthropic-beta"]!.split(",").map((v) => v.trim()));
+    const extra = opts.safeguards.beta.split(",").map((v) => v.trim()).filter((v) => v && !have.has(v));
+    if (extra.length > 0) headers["anthropic-beta"] = `${headers["anthropic-beta"]},${extra.join(",")}`;
+  }
+  const reqBody = {
+    ...toAnthropicRequest({ ...body, model }),
+    stream: body.stream === true,
+    ...(opts.safeguards ? { safeguards: opts.safeguards.field } : {}),
+  };
   const started = Date.now();
 
   const ctrl = new AbortController();
@@ -247,7 +266,16 @@ export async function executeClaudeOAuth(
   const json = (await res.json().catch(() => null)) as any;
   if (!json) throw new UpstreamError("server_error", res.status, "invalid JSON from claude");
   const response: ChatCompletionResponse = fromAnthropicResponse(json, model);
-  return { response, providerId: "claude", model, latencyMs, quota: null };
+  return {
+    response,
+    providerId: "claude",
+    model,
+    latencyMs,
+    quota: null,
+    ...(response.safeguard_results !== undefined
+      ? { safeguardResults: response.safeguard_results }
+      : {}),
+  };
 }
 
 /**
@@ -262,7 +290,8 @@ export async function executeClaudeOAuthChat(
   timeoutMs = 120_000,
   env: NodeJS.ProcessEnv = process.env,
   accountId?: string | null,
+  safeguards?: SafeguardsForward,
 ): Promise<ExecuteResult> {
   const creds = await resolveClaudeCreds(env, fetchFn, accountId);
-  return executeClaudeOAuth(model, body, creds, { fetchFn, timeoutMs, env });
+  return executeClaudeOAuth(model, body, creds, { fetchFn, timeoutMs, env, safeguards });
 }

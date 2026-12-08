@@ -1,5 +1,15 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-08: **v0.1.7 — Claude Code Auto Mode safeguards.**
+> `/v1/messages` now answers Claude Code's server-side safety review:
+> the `safeguards` field + `anthropic-beta` pair is forwarded unchanged
+> to Anthropic API-key / Claude OAuth upstreams and their
+> `safeguard_results` preserved; for every other model the gateway runs
+> its own classifier model (Settings → Security; `auto` = Groq GPT-OSS
+> 120B when connected, else the session model; `off`/exact model
+> supported) and returns real per-tool-call verdicts — never faked,
+> failures report `unavailable`/`unsupported`.
+
 > UPDATE 2026-12-08: **v0.1.6 live — logging can no longer crash the gateway.**
 > A `SQLITE_BUSY` ("database is locked") from `Store.logUsage` used to escape
 > and kill the whole gateway process (proven live during the v0.1.5 probe,
