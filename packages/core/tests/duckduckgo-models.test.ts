@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { executeDuckDuckGoChat } from "../src/executor/duckduckgo.js";
+import { DDG_SUPERSEDED_MODELS, executeDuckDuckGoChat } from "../src/executor/duckduckgo.js";
 import { CATALOG_PROVIDERS } from "../src/providers/catalog.js";
 import type { ResolvedProvider } from "../src/providers/types.js";
 
@@ -60,6 +60,13 @@ async function chatPayload(model: string): Promise<Record<string, unknown>> {
 }
 
 describe("duckduckgo model catalog (v0.1.10)", () => {
+  it("superseded map migrates saved dashboard state", () => {
+    expect(DDG_SUPERSEDED_MODELS).toEqual({
+      "gpt-5.6-luna": "gpt-6-luna",
+      "claude-haiku-4-5": "claude-haiku-5-5",
+    });
+  });
+
   it("lists exactly the current free models + duck-image, Luna default", () => {
     const byId = new Map(CATALOG_PROVIDERS.map((p) => [p.id, p]));
     const web = byId.get("duckduckgo-web")!;

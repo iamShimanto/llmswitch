@@ -15,6 +15,7 @@ import type { RouterCombo } from "./combos/index.js";
 import { RoutingEventLog } from "./router/events.js";
 import { Store } from "./store/db.js";
 import { costUsd, setPriceOverrides } from "./billing/prices.js";
+import { DDG_SUPERSEDED_MODELS } from "./executor/duckduckgo.js";
 import type { ProviderRegistry } from "./providers/registry.js";
 import type { ResolvedProvider } from "./providers/types.js";
 
@@ -316,7 +317,13 @@ export function createServer(
       if (!raw) continue;
       try {
         const extra = JSON.parse(raw) as string[];
-        p.models = [...new Set([...p.models, ...extra])];
+        // Duck.ai replaced some catalog ids (v0.1.10); a discovered-models
+        // snapshot from before must not resurrect the superseded ids.
+        const kept =
+          p.id === "duckduckgo-web" || p.id === "duckduckgo"
+            ? extra.filter((m) => !(m in DDG_SUPERSEDED_MODELS))
+            : extra;
+        p.models = [...new Set([...p.models, ...kept])];
       } catch {
         /* corrupted setting: ignore */
       }
@@ -360,7 +367,13 @@ export function createServer(
     // User-chosen default model per provider (dashboard model rows).
     for (const p of fresh) {
       const dm = store.getSetting(`default_model:${p.id}`);
-      if (dm && p.models.includes(dm)) p.defaultModel = dm;
+      // A stored DuckDuckGo default naming a superseded id migrates onto
+      // its replacement instead of pinning the provider to a dead model.
+      const migrated =
+        dm && (p.id === "duckduckgo-web" || p.id === "duckduckgo")
+          ? (DDG_SUPERSEDED_MODELS[dm] ?? dm)
+          : dm;
+      if (migrated && p.models.includes(migrated)) p.defaultModel = migrated;
     }
     // Providers the user switched off in the dashboard leave rotation.
     const active = fresh.filter((p) => store.getSetting(`provider_off:${p.id}`) !== "1");

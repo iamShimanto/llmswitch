@@ -76,11 +76,19 @@ function normalizeMessages(messages: ChatMessage[]): Array<{ role: string; conte
 }
 
 /**
- * Model aliases: older catalog ids keep working by mapping onto the
- * current duck.ai free-tier ids (verified live via /duckchat/v1/models,
- * 2026-12-10), so existing combos/clients/default-model overrides that
- * still name gpt-5.6-luna or claude-haiku-4-5 don't break.
+ * Catalog ids duck.ai has replaced (verified live via
+ * /duckchat/v1/models, 2026-12-10). Persisted dashboard state
+ * (discovered_models / default_model settings from before v0.1.10) still
+ * names them; server.ts uses this map to stop them resurrecting in the
+ * model list and to migrate a stored default onto its replacement.
+ * Older ids also keep working as request aliases below, so existing
+ * combos/clients don't break.
  */
+export const DDG_SUPERSEDED_MODELS: Record<string, string> = {
+  "gpt-5.6-luna": "gpt-6-luna",
+  "claude-haiku-4-5": "claude-haiku-5-5",
+};
+
 const MODEL_ALIASES: Record<string, string> = {
   "gpt-4o-mini": "gpt-5.4-mini",
   "gpt-5-mini": "gpt-5.4-mini",
