@@ -1,5 +1,16 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.15 — custom provider model auto-load.**
+> The Add custom provider form now auto-loads models from the typed
+> base URL (+ API key) before saving — debounced auto-discovery plus a
+> Discover models button, append-merge into the Models list, first
+> model as default. New admin endpoint
+> `POST /api/providers/custom/discover`; the typed key is used for that
+> one upstream GET only, never stored/logged/returned, and auth is
+> stripped on cross-host redirects. Custom providers now get their own
+> first "Custom Providers" section on the Providers page (they were
+> buried under Free / Keyless).
+>
 > UPDATE 2026-12-10: **v0.1.14 — Custom providers.** Dashboard Providers →
 > Add custom provider: name + slug + base URL + optional API key +
 > OpenAI/Anthropic wire format + models/default/enabled, with edit,

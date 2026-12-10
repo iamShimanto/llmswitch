@@ -269,13 +269,16 @@ Not in the catalog? Add it yourself — including local servers:
    `http://localhost:11434/v1` for Ollama), **Wire format**
    (OpenAI-compatible or Anthropic-compatible — for Anthropic, give the
    root URL without `/v1`), optional **API key** (leave empty for
-   keyless/local), and **Models** (one per line). Pick the default model.
+   keyless/local), and **Models** (one per line). Models auto-load from
+   the base URL once it looks complete (or click **Discover models**) —
+   the typed key is used only for that lookup and is not stored until
+   you save. Pick the default model.
 3. **Add provider**, then **Test** on its card/detail page. Address models
    as `<provider-id>:<model-id>`; they appear in `/v1/models`, combos and
    usage like any built-in.
 4. Edit or delete from the provider's detail page (**Edit provider** /
    **Delete provider**; deleting also removes the saved key). The
-   **Discover models** button in the edit form pulls the upstream
+   **Discover models** button (add and edit forms) pulls the upstream
    `/models` list. Disabling (Enabled checkbox or the card toggle)
    removes it from routing without deleting it.
 
