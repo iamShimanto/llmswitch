@@ -15,10 +15,10 @@
  *      status endpoint against duckduckgo.com; duck.ai serves the same flow).
  *      An `x-vqd-hash-1` header instead means an anti-abuse JS challenge that
  *      must be solved before chat — see the challenge-solver note below.
- *   2. POST /duckchat/v1/chat with `x-vqd-4: <token>`, `reasoningEffort`
- *      ("none", or "low" for claude-haiku-4-5 and tinfoil/gpt-oss-120b —
- *      OmniRoute notes it is REQUIRED; omitting it returns 400), and the
- *      OpenAI-style messages array.
+ *   2. POST /duckchat/v1/chat with `x-vqd-4: <token>`, per-model
+ *      `reasoningEffort` (live /duckchat/v1/models catalog, 2026-12-10:
+ *      "low" only for tinfoil/gpt-oss-120b, omitted for Mistral Small 4
+ *      which supports none, "none" otherwise), and the messages array.
  *   3. The response is SSE: `data:` lines carrying JSON
  *      { message: "..." } / { content: "..." } chunks.
  *
@@ -53,15 +53,22 @@ const CHAT_URL = `${DUCK_BASE}/duckchat/v1/chat`;
 /** Challenge-solver injection: (xVqdHash1) -> solved header value. */
 export type DuckDuckGoChallengeSolver = (xVqdHash1: string) => Promise<string>;
 
-/** OmniRoute model aliases (executors/duckduckgo-web/models.ts, captured live 2026-08-26). */
+/**
+ * Model aliases onto the current duck.ai free-tier ids (verified live via
+ * /duckchat/v1/models, 2026-12-10); older ids keep working for existing
+ * combos/clients.
+ */
 const MODEL_ALIASES: Record<string, string> = {
   "gpt-4o-mini": "gpt-5.4-mini",
   "gpt-5-mini": "gpt-5.4-mini",
   "o3-mini": "gpt-5.4-mini",
   "gpt-5.4-nano": "gpt-5.4-mini",
   "llama-4-scout": "gpt-5.4-mini",
-  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+  "gpt-5.6-luna": "gpt-6-luna",
+  "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+  "claude-haiku-4-5": "claude-haiku-5-5",
   "mistral-small-2501": "mistral-small-2603",
+  "mistral-small-4": "mistral-small-2603",
   "gpt-oss-120b": "tinfoil/gpt-oss-120b",
   gemma4: "tinfoil/gemma4-31b",
   "gemma4-31b": "tinfoil/gemma4-31b",
@@ -72,9 +79,10 @@ function normalizeModel(model: string): string {
   return MODEL_ALIASES[clean] ?? clean;
 }
 
-/** OmniRoute getDuckDuckGoModelCapabilities: reasoningEffort is REQUIRED. */
-function reasoningEffort(model: string): string {
-  if (model === "claude-haiku-4-5" || model === "tinfoil/gpt-oss-120b") return "low";
+/** Per-model reasoningEffort from the live catalog; null = omit the field. */
+function reasoningEffort(model: string): string | null {
+  if (model === "mistral-small-2603") return null;
+  if (model === "tinfoil/gpt-oss-120b") return "low";
   return "none";
 }
 
@@ -211,7 +219,7 @@ export class DuckDuckGoDriver implements WebChatDriver {
       },
       messages: wireMessages,
       canUseTools: false,
-      reasoningEffort: reasoningEffort(wireModel),
+      ...(reasoningEffort(wireModel) ? { reasoningEffort: reasoningEffort(wireModel) } : {}),
       canUseApproxLocation: null,
       canDelegateImageGeneration: null,
     };
