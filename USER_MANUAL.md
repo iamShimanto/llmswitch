@@ -286,6 +286,24 @@ The key is stored only in your gateway database and is never shown back
 in the dashboard. This is an admin feature: localhost/private base URLs
 are allowed on purpose for local providers.
 
+### 5.5 Per-model settings (system prompt + token limits)
+
+Every model — built-in or custom — can have its own settings:
+provider detail page → **Available Models** → **Edit settings** on the
+model's row.
+
+- **System prompt** — prepended to every request for that model only.
+- **Max input tokens** — requests whose estimated input exceeds it are
+  rejected with a clear 400 (nothing is silently truncated).
+- **Max output tokens** — caps `max_tokens` for that model.
+- **Context window size** — input filling the window is rejected;
+  otherwise the output cap is reduced so input + output fits.
+
+Empty fields mean "default / unchanged". **Reset to default** removes
+all overrides for the model. Overridden models show a summary badge,
+and `/v1/models` reports the effective `context_length`,
+`max_input_tokens` and `max_output_tokens`.
+
 ## 6. Everyday tasks
 
 ### Point a coding tool at the gateway

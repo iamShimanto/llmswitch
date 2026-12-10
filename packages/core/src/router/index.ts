@@ -50,6 +50,7 @@ import {
 } from "./strategies.js";
 import { taskAwareOrder } from "./taskAware.js";
 import type { SafeguardsForward } from "../safeguards/types.js";
+import { applyModelSettings, type ModelSettings } from "../providers/modelSettings.js";
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from "../executor/idleTimeout.js";
 
 export interface RouteOptions {
@@ -133,6 +134,8 @@ export interface RouterOptions {
   combos?: () => RouterCombo[];
   /** Optional global system prompt injected into every chat request. */
   globalSystemPrompt?: () => string | null;
+  /** Per-model admin settings lookup (system prompt / token limits). */
+  modelSettings?: (providerId: string, model: string) => ModelSettings | undefined;
 }
 
 /** Multi-account plumbing supplied by the server (backed by the store). */
@@ -441,6 +444,7 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
   const routingRulesFn = opts.routingRules;
   const combosFn = opts.combos;
   const gspFn = opts.globalSystemPrompt;
+  const modelSettingsFn = opts.modelSettings;
   const comboCursors = new Map<string, number>();
   const comboWinners = new Map<string, string>();
 
@@ -679,20 +683,27 @@ export function createRouter(providers: ResolvedProvider[], opts: RouterOptions 
       const model = provider.id === target.provider.id ? target.model : provider.defaultModel;
       const started = Date.now();
 
+      // Per-model admin settings for THIS attempt's resolved model only:
+      // system prompt / output cap / input+context limits. Applied to a
+      // copy, so fallback attempts start from the clean body and never
+      // inherit or duplicate another model's prompt. A limit breach is
+      // a typed 400 (ModelLimitError) and stops the chain.
+      const settingsBody = applyModelSettings(body, provider.id, model, modelSettingsFn?.(provider.id, model));
+
       // tool-call emulation for wire formats without native tool support
       const emulate =
-        (body.tools?.length ?? 0) > 0 && !nativeTools(provider.wireFormat) && body.stream !== true;
+        (settingsBody.tools?.length ?? 0) > 0 && !nativeTools(provider.wireFormat) && settingsBody.stream !== true;
       const attemptBody: ChatCompletionRequest = emulate
         ? {
-            ...body,
+            ...settingsBody,
             tools: undefined,
             tool_choice: undefined,
             messages: [
-              { role: "system" as const, content: buildEmulationPrompt(body.tools!) },
-              ...body.messages,
+              { role: "system" as const, content: buildEmulationPrompt(settingsBody.tools!) },
+              ...settingsBody.messages,
             ],
           }
-        : body;
+        : settingsBody;
 
       // caching v2: namespaced per gateway key; streaming requests are
       // served from cache too (stored response replayed as chunks)

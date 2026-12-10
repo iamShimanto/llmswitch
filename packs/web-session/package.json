@@ -21,7 +21,7 @@
   },
   "type": "module",
   "types": "./dist/src/index.d.ts",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "dependencies": {
     "parse5": "^8.0.1",
     "ws": "^8.22.0"
