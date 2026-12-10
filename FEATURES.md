@@ -1,5 +1,9 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.11 — superseded DuckDuckGo ids no longer
+> resurrect from saved dashboard state** (discovered-models snapshot /
+> stored default migrate onto GPT-6 Luna / Claude Haiku 5.5).
+>
 > UPDATE 2026-12-10: **v0.1.10 — DuckDuckGo catalog matches current duck.ai.**
 > Built-in free models are now GPT-6 Luna (default), GPT-5.4 mini, Claude
 > Haiku 5.5, Mistral Small 4 (`mistral-small-2603`), gpt-oss 120B and
