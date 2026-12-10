@@ -5,6 +5,148 @@ import { api, getAdminKey, getSession, type CatalogEntry, type OAuthStatus, type
 
 const BROWSER_OAUTH_IDS = ["antigravity", "claude", "codex"];
 
+const slugify = (name: string) =>
+  name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
+
+/** Add / edit a user-defined provider (name + base URL + optional key). */
+function CustomProviderForm({
+  initial,
+  onSaved,
+  onCancel,
+}: {
+  initial?: CatalogEntry;
+  onSaved: (id: string) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useLang();
+  const editing = Boolean(initial?.custom);
+  const [name, setName] = useState(initial?.name ?? "");
+  const [id, setId] = useState(initial?.id ?? "");
+  const [idTouched, setIdTouched] = useState(editing);
+  const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? "");
+  const [wireFormat, setWireFormat] = useState<"openai" | "anthropic">(
+    initial?.wireFormat === "anthropic" ? "anthropic" : "openai",
+  );
+  const [apiKey, setApiKey] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+  const [modelsText, setModelsText] = useState((initial?.models ?? []).join("\n"));
+  const [defaultModel, setDefaultModel] = useState(initial?.defaultModel ?? "");
+  const [enabled, setEnabled] = useState(initial?.enabled !== false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const models = [...new Set(modelsText.split(/[\n,]/).map((m) => m.trim()).filter(Boolean))];
+  const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm";
+  const label = "mb-1 block text-xs font-medium text-zinc-400";
+
+  const discover = async () => {
+    if (!initial) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const r = await api.discover(initial.id);
+      setModelsText([...new Set([...models, ...r.models])].join("\n"));
+      setMsg(r.note ?? `${r.models.length} models`);
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const payload = {
+        id: id.trim() || slugify(name),
+        name: name.trim(),
+        baseUrl: baseUrl.trim(),
+        wireFormat,
+        models,
+        defaultModel: defaultModel || models[0] || "",
+        enabled,
+        ...(clearKey ? { apiKey: "" } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      };
+      const r = editing
+        ? await api.updateCustomProvider(initial!.id, payload)
+        : await api.createCustomProvider(payload);
+      setMsg(t("providers.customSaved"));
+      onSaved(r.provider.id);
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mb-6 rounded-xl border border-emerald-900/60 bg-zinc-900 p-4">
+      <h2 className="font-semibold">{editing ? `Edit ${initial!.name}` : t("providers.addCustom")}</h2>
+      <p className="mt-1 text-xs text-zinc-500">
+        Any OpenAI- or Anthropic-compatible endpoint — including local Ollama / LM Studio
+        (http://localhost:11434/v1). API key is optional and stored only in this gateway's database.
+        Address models as <code>{(id || "my-provider")}:model-id</code>.
+      </p>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        <div>
+          <label className={label}>Display name</label>
+          <input value={name} onChange={(e) => { setName(e.target.value); if (!idTouched) setId(slugify(e.target.value)); }} placeholder="My Provider" className={input} />
+        </div>
+        <div>
+          <label className={label}>Provider ID (slug)</label>
+          <input value={id} disabled={editing} onChange={(e) => { setIdTouched(true); setId(e.target.value.toLowerCase()); }} placeholder="my-provider" className={`${input} disabled:opacity-50`} />
+        </div>
+        <div>
+          <label className={label}>Base URL</label>
+          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={wireFormat === "anthropic" ? "https://api.example.com" : "https://api.example.com/v1"} className={input} />
+        </div>
+        <div>
+          <label className={label}>Wire format</label>
+          <select value={wireFormat} onChange={(e) => setWireFormat(e.target.value as "openai" | "anthropic")} className={input}>
+            <option value="openai">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic-compatible</option>
+          </select>
+        </div>
+        <div>
+          <label className={label}>API key (optional{initial?.hasKey ? " — saved; blank keeps it" : ""})</label>
+          <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={initial?.hasKey ? "•••••••• (saved)" : "sk-… or leave empty"} className={input} />
+          {initial?.hasKey && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-zinc-400">
+              <input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} /> Remove saved key
+            </label>
+          )}
+        </div>
+        <div>
+          <label className={label}>Default model</label>
+          <select value={defaultModel || models[0] || ""} onChange={(e) => setDefaultModel(e.target.value)} className={input}>
+            {models.length === 0 && <option value="">Add a model first</option>}
+            {models.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </div>
+        <div className="md:col-span-2">
+          <label className={label}>Models (one per line)</label>
+          <textarea value={modelsText} onChange={(e) => setModelsText(e.target.value)} rows={4} placeholder={"model-a\nmodel-b"} className={`${input} font-mono text-xs`} />
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm text-zinc-300">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
+        </label>
+        <button onClick={save} disabled={busy || !name.trim() || !baseUrl.trim() || models.length === 0} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50">
+          {busy ? "Saving…" : editing ? "Save changes" : "Add provider"}
+        </button>
+        {editing && (
+          <button onClick={discover} disabled={busy} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800 disabled:opacity-50">
+            Discover models
+          </button>
+        )}
+        <button onClick={onCancel} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800">Cancel</button>
+        {msg && <span className="text-sm text-zinc-300">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Multi-account manager for one provider: named accounts rotate with the
  * provider's default connection (the fallback). Add forms mirror the
@@ -249,6 +391,7 @@ function ProviderDetail({
   const [keyInput, setKeyInput] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [keyMsg, setKeyMsg] = useState("");
+  const [editingCustom, setEditingCustom] = useState(false);
 
   const [tokenInput, setTokenInput] = useState("");
   const [refreshInput, setRefreshInput] = useState("");
@@ -494,6 +637,31 @@ function ProviderDetail({
   return (
     <div>
       <button onClick={onBack} className="mb-4 text-sm text-sky-400 hover:text-sky-300">{t("providers.backTo")}</button>
+      {entry?.custom && !editingCustom && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-emerald-900/60 px-2 py-0.5 text-xs font-semibold text-emerald-300">{t("providers.customBadge")}</span>
+          <span className="text-xs text-zinc-500">{entry.baseUrl}</span>
+          <button onClick={() => setEditingCustom(true)} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-800">Edit provider</button>
+          <button
+            onClick={async () => {
+              if (!window.confirm(`Delete custom provider "${p.name}" and its saved key?`)) return;
+              await api.deleteCustomProvider(p.id).catch(() => {});
+              onChanged();
+              onBack();
+            }}
+            className="rounded-lg border border-red-900 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950"
+          >
+            Delete provider
+          </button>
+        </div>
+      )}
+      {entry?.custom && editingCustom && (
+        <CustomProviderForm
+          initial={entry}
+          onCancel={() => setEditingCustom(false)}
+          onSaved={() => { setEditingCustom(false); onChanged(); }}
+        />
+      )}
       {error && <p className="mb-4 text-red-400">{error}</p>}
       {discoverNote && <p className="mb-4 text-sm text-amber-300">{discoverNote}</p>}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -1444,7 +1612,10 @@ function DirectoryCard({
       className={`min-w-0 w-full cursor-pointer overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-left transition-colors hover:border-zinc-600 ${off ? "opacity-60" : ""}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate font-semibold">{c.name}</h2>
+        <h2 className="min-w-0 truncate font-semibold">
+          {c.name}
+          {c.custom && <span className="ml-2 rounded bg-emerald-900/60 px-1.5 py-px text-[10px] font-semibold text-emerald-300">{t("providers.customBadge")}</span>}
+        </h2>
         {statusBadge}
       </div>
       <p className="mt-1 text-xs text-zinc-500">
@@ -1517,6 +1688,7 @@ export default function Providers() {
   const [allAccounts, setAllAccounts] = useState<ProviderAccount[]>([]);
   const [sectionTests, setSectionTests] = useState<Record<string, { running: boolean; msg?: string }>>({});
   const [error, setError] = useState("");
+  const [addingCustom, setAddingCustom] = useState(false);
 
   const load = () => {
     api.providers().then(setProviders).catch((e) => setError(String(e)));
@@ -1603,7 +1775,21 @@ export default function Providers() {
   return (
     <div>
       <p className="mb-1 text-xs text-zinc-500">Dashboard › <span className="text-zinc-300">Providers</span></p>
-      <h1 className="mb-6 text-2xl font-bold">{t("nav.providers")}</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">{t("nav.providers")}</h1>
+        <button
+          onClick={() => setAddingCustom((v) => !v)}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500"
+        >
+          + {t("providers.addCustom")}
+        </button>
+      </div>
+      {addingCustom && (
+        <CustomProviderForm
+          onCancel={() => setAddingCustom(false)}
+          onSaved={(id) => { setAddingCustom(false); load(); setSelectedId(id); }}
+        />
+      )}
       {error && <p className="mb-4 text-red-400">{error}</p>}
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <input

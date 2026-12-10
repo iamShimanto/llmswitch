@@ -57,6 +57,13 @@ import {
 } from "../usage/estimate.js";
 import type { AppConfig } from "../config.js";
 import { contentText, type ResolvedProvider } from "../providers/types.js";
+import {
+  CUSTOM_PROVIDERS_SETTING,
+  customEnvKey,
+  parseCustomProviders,
+  validateCustomProvider,
+  type CustomProviderRecord,
+} from "../providers/custom.js";
 import { createRouter, type Router } from "../router/index.js";
 import { getCoreVersion } from "../version.js";
 import {
@@ -3122,7 +3129,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           defaultModel: liveById.get(d.id)?.defaultModel ?? d.defaultModel,
           connected: connectedIds.has(d.id),
           disabled: Boolean(d.disabled),
-          enabled: store.getSetting(`provider_off:${d.id}`) !== "1",
+          custom: Boolean(d.custom),
+          baseUrl: d.custom ? d.baseUrl : undefined,
+          hasKey: d.custom
+            ? Boolean(store.getSetting(`provider_key:${d.envKey}`) || process.env[d.envKey])
+            : undefined,
+          enabled: d.custom ? d.enabled !== false && store.getSetting(`provider_off:${d.id}`) !== "1" : store.getSetting(`provider_off:${d.id}`) !== "1",
           hiddenModels,
           customModels,
           accountStrategy: store.getSetting(`account_strategy:${d.id}`),
@@ -3130,6 +3142,95 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         };
       }),
     );
+  });
+
+  // ---- Custom providers (user-defined; admin-only dashboard API) ----
+  // Records persist in `custom_providers` (no secrets); the optional API
+  // key lives in `provider_key:<ENV>` like every dashboard provider key
+  // and is never returned (only hasKey). Localhost/private base URLs are
+  // allowed on purpose (Ollama / LM Studio) — this API is admin-gated.
+  const loadCustom = (): CustomProviderRecord[] =>
+    parseCustomProviders(store.getSetting(CUSTOM_PROVIDERS_SETTING));
+  const saveCustom = (list: CustomProviderRecord[]) =>
+    store.setSetting(CUSTOM_PROVIDERS_SETTING, JSON.stringify(list));
+  const customView = (r: CustomProviderRecord) => ({
+    ...r,
+    hasKey: Boolean(store.getSetting(`provider_key:${customEnvKey(r.id)}`) || process.env[customEnvKey(r.id)]),
+    connected: providers.some((p) => p.id === r.id),
+  });
+
+  app.get("/api/providers/custom", (_req: Request, res: Response) => {
+    deps.refreshProviders?.();
+    res.json({ providers: loadCustom().map(customView) });
+  });
+
+  app.post("/api/providers/custom", (req: Request, res: Response) => {
+    if (!deps.registry) {
+      res.status(501).json({ error: { message: "registry unavailable", type: "not_implemented" } });
+      return;
+    }
+    deps.refreshProviders?.();
+    const existing = new Set(deps.registry.all().map((d) => d.id));
+    const v = validateCustomProvider(req.body ?? {}, existing);
+    if (!v.ok) {
+      res.status(400).json({ error: { message: v.error, type: "bad_request" } });
+      return;
+    }
+    const now = Date.now();
+    const rec: CustomProviderRecord = { ...v.value, createdAt: now, updatedAt: now };
+    saveCustom([...loadCustom(), rec]);
+    const key = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+    if (key) store.setSetting(`provider_key:${customEnvKey(rec.id)}`, key);
+    store.audit("provider.custom_added", rec.id, `${rec.name} ${rec.baseUrl} (${rec.wireFormat})`);
+    deps.refreshProviders?.();
+    res.status(201).json({ ok: true, provider: customView(rec) });
+  });
+
+  app.put("/api/providers/custom/:id", (req: Request, res: Response) => {
+    const list = loadCustom();
+    const idx = list.findIndex((r) => r.id === req.params.id);
+    if (idx < 0) {
+      res.status(404).json({ error: { message: "unknown custom provider", type: "not_found" } });
+      return;
+    }
+    const v = validateCustomProvider(req.body ?? {}, new Set(), req.params.id);
+    if (!v.ok) {
+      res.status(400).json({ error: { message: v.error, type: "bad_request" } });
+      return;
+    }
+    const rec: CustomProviderRecord = {
+      ...v.value,
+      createdAt: list[idx]!.createdAt,
+      updatedAt: Date.now(),
+    };
+    list[idx] = rec;
+    saveCustom(list);
+    // apiKey semantics: absent = keep, "" = clear, non-empty = replace.
+    if (typeof req.body?.apiKey === "string") {
+      const key = req.body.apiKey.trim();
+      if (key) store.setSetting(`provider_key:${customEnvKey(rec.id)}`, key);
+      else store.deleteSetting(`provider_key:${customEnvKey(rec.id)}`);
+    }
+    store.audit("provider.custom_updated", rec.id, `${rec.name} ${rec.baseUrl} (${rec.wireFormat})`);
+    deps.refreshProviders?.();
+    res.json({ ok: true, provider: customView(rec) });
+  });
+
+  app.delete("/api/providers/custom/:id", (req: Request, res: Response) => {
+    const list = loadCustom();
+    const rec = list.find((r) => r.id === req.params.id);
+    if (!rec) {
+      res.status(404).json({ error: { message: "unknown custom provider", type: "not_found" } });
+      return;
+    }
+    saveCustom(list.filter((r) => r.id !== rec.id));
+    store.deleteSetting(`provider_key:${customEnvKey(rec.id)}`);
+    for (const prefix of ["custom_models", "discovered_models", "hidden_models", "default_model", "provider_off", "param_block", "account_strategy"]) {
+      store.deleteSetting(`${prefix}:${rec.id}`);
+    }
+    store.audit("provider.custom_deleted", rec.id, rec.name);
+    deps.refreshProviders?.();
+    res.json({ ok: true, deleted: rec.id });
   });
 
   // Save a provider API key from the dashboard (stored in the local DB as a

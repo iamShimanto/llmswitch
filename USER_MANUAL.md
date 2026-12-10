@@ -259,6 +259,30 @@ Notes that apply to cookie providers generally:
   in Kiwi Browser instead (the provider page says so on the card).
 - Unofficial sessions can break when the site changes its login flow.
 
+### 5.4 Custom provider (any OpenAI/Anthropic-compatible endpoint)
+
+Not in the catalog? Add it yourself — including local servers:
+
+1. Dashboard → **Providers** → **+ Add custom provider**.
+2. Fill **Display name** (the provider ID slug auto-fills, editable),
+   **Base URL** (e.g. `https://api.example.com/v1`, or local
+   `http://localhost:11434/v1` for Ollama), **Wire format**
+   (OpenAI-compatible or Anthropic-compatible — for Anthropic, give the
+   root URL without `/v1`), optional **API key** (leave empty for
+   keyless/local), and **Models** (one per line). Pick the default model.
+3. **Add provider**, then **Test** on its card/detail page. Address models
+   as `<provider-id>:<model-id>`; they appear in `/v1/models`, combos and
+   usage like any built-in.
+4. Edit or delete from the provider's detail page (**Edit provider** /
+   **Delete provider**; deleting also removes the saved key). The
+   **Discover models** button in the edit form pulls the upstream
+   `/models` list. Disabling (Enabled checkbox or the card toggle)
+   removes it from routing without deleting it.
+
+The key is stored only in your gateway database and is never shown back
+in the dashboard. This is an admin feature: localhost/private base URLs
+are allowed on purpose for local providers.
+
 ## 6. Everyday tasks
 
 ### Point a coding tool at the gateway
