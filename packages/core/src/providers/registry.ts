@@ -73,6 +73,15 @@ export class ProviderRegistry {
     this.defs.push(def);
   }
 
+  /** Replace all user-defined custom provider defs (dashboard CRUD). */
+  setCustomProviders(defs: ProviderDef[]): void {
+    const builtinIds = new Set(this.defs.filter((d) => !d.custom).map((d) => d.id));
+    this.defs = [
+      ...this.defs.filter((d) => !d.custom),
+      ...defs.filter((d) => d.custom && !builtinIds.has(d.id)),
+    ];
+  }
+
   /** All providers with credentials resolved from the environment. */
   connected(env: NodeJS.ProcessEnv = process.env, forceIds?: Set<string>): ResolvedProvider[] {
     const out: ResolvedProvider[] = [];
@@ -80,6 +89,7 @@ export class ProviderRegistry {
       // A disabled catalog entry (unported transport, local-CLI-only, …)
       // never connects, regardless of which auth branch it would take.
       if (def.disabled) continue;
+      if (def.custom && def.enabled === false) continue;
       // OAuth/token-import providers don't key off envKey: they're connected
       // when a login session (or env token) exists. Tokens are resolved at
       // call time by their executor.

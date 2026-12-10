@@ -1,5 +1,13 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.14 — Custom providers.** Dashboard Providers →
+> Add custom provider: name + slug + base URL + optional API key +
+> OpenAI/Anthropic wire format + models/default/enabled, with edit,
+> delete, discover-models and provider test. Records persist in the DB
+> (key stored like other provider keys, never returned); models route as
+> `<id>:<model>` and appear in /v1/models, combos and usage. Localhost/
+> private base URLs allowed for Ollama/LM Studio (admin-only feature).
+>
 > UPDATE 2026-12-10: **v0.1.13 — Tailscale DDG sidecar login wait fixed.**
 > containerboot's default 60s boot timeout restart-looped the sidecar
 > during interactive login, minting a new login URL every minute;

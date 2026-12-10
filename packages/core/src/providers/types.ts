@@ -53,6 +53,10 @@ export interface ProviderDef {
   chatPath?: string;
   /** catalog entry that cannot be used (e.g. local-CLI-only transport); registry keeps it disconnected */
   disabled?: string;
+  /** user-defined provider (dashboard Add custom provider) */
+  custom?: boolean;
+  /** custom providers only: false = excluded from routing/models */
+  enabled?: boolean;
 }
 
 /** A provider with credentials resolved from the environment. */

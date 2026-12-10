@@ -11,10 +11,36 @@ export interface CatalogEntry {
   connected: boolean;
   disabled: boolean;
   enabled: boolean;
+  custom?: boolean;
+  baseUrl?: string;
+  hasKey?: boolean;
   hiddenModels: string[];
   customModels: Array<{ id: string; name?: string }>;
   accountStrategy: string | null;
   blockedParams: string;
+}
+
+export interface CustomProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  wireFormat: "openai" | "anthropic";
+  models: string[];
+  defaultModel: string;
+  enabled: boolean;
+  hasKey: boolean;
+  connected: boolean;
+}
+
+export interface CustomProviderInput {
+  id?: string;
+  name: string;
+  baseUrl: string;
+  wireFormat: "openai" | "anthropic";
+  models: string[];
+  defaultModel: string;
+  enabled: boolean;
+  apiKey?: string;
 }
 
 export interface ProviderInfo {
@@ -228,6 +254,19 @@ export const api = {
       `/api/providers/${id}/discover`,
     ),
   catalog: () => req<CatalogEntry[]>("/api/catalog"),
+  customProviders: () => req<{ providers: CustomProvider[] }>("/api/providers/custom"),
+  createCustomProvider: (input: CustomProviderInput) =>
+    req<{ ok: boolean; provider: CustomProvider }>("/api/providers/custom", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateCustomProvider: (id: string, input: CustomProviderInput) =>
+    req<{ ok: boolean; provider: CustomProvider }>(`/api/providers/custom/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteCustomProvider: (id: string) =>
+    req<{ ok: boolean; deleted: string }>(`/api/providers/custom/${id}`, { method: "DELETE" }),
   saveProviderKey: (id: string, key: string, accountLabel?: string) =>
     req<{ ok: boolean; connected: boolean; accountId?: string }>(`/api/providers/${id}/key`, {
       method: "POST",

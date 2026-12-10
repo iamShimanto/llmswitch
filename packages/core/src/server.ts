@@ -17,6 +17,11 @@ import { Store } from "./store/db.js";
 import { costUsd, setPriceOverrides } from "./billing/prices.js";
 import { DDG_SUPERSEDED_MODELS } from "./executor/duckduckgo.js";
 import type { ProviderRegistry } from "./providers/registry.js";
+import {
+  CUSTOM_PROVIDERS_SETTING,
+  customProviderDef,
+  parseCustomProviders,
+} from "./providers/custom.js";
 import type { ResolvedProvider } from "./providers/types.js";
 
 export interface ServerContext {
@@ -282,6 +287,11 @@ export function createServer(
   // take effect immediately — no gateway restart needed.
   const refreshProviders = () => {
     if (!registry) return;
+    // User-defined custom providers persist as records in the store;
+    // re-register them on every refresh so CRUD takes effect immediately.
+    registry.setCustomProviders?.(
+      parseCustomProviders(store.getSetting(CUSTOM_PROVIDERS_SETTING)).map(customProviderDef),
+    );
     // Dashboard-saved provider API keys live in the store as
     // `provider_key:<ENV_NAME>` settings; merge them over process.env so
     // keys added at runtime (or in earlier runs) connect without a restart.
