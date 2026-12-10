@@ -255,6 +255,16 @@ export const api = {
     ),
   catalog: () => req<CatalogEntry[]>("/api/catalog"),
   customProviders: () => req<{ providers: CustomProvider[] }>("/api/providers/custom"),
+  discoverCustomProvider: (input: {
+    baseUrl: string;
+    wireFormat: "openai" | "anthropic";
+    apiKey?: string;
+    providerId?: string;
+  }) =>
+    req<{ ok: boolean; models: string[]; count: number }>("/api/providers/custom/discover", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   createCustomProvider: (input: CustomProviderInput) =>
     req<{ ok: boolean; provider: CustomProvider }>("/api/providers/custom", {
       method: "POST",

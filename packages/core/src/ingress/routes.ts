@@ -64,6 +64,7 @@ import {
   validateCustomProvider,
   type CustomProviderRecord,
 } from "../providers/custom.js";
+import { discoverCustomModels, validateDiscoverInput } from "../providers/customDiscover.js";
 import { createRouter, type Router } from "../router/index.js";
 import { getCoreVersion } from "../version.js";
 import {
@@ -3162,6 +3163,39 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
   app.get("/api/providers/custom", (_req: Request, res: Response) => {
     deps.refreshProviders?.();
     res.json({ providers: loadCustom().map(customView) });
+  });
+
+  // Discover models for an unsaved custom provider (Add form auto-load).
+  // The typed API key is used for this one upstream GET only — never
+  // stored, logged or returned. Edit form may pass providerId instead of
+  // a key to reuse the saved key server-side.
+  app.post("/api/providers/custom/discover", async (req: Request, res: Response) => {
+    const v = validateDiscoverInput(req.body ?? {});
+    if (!v.ok) {
+      res.status(400).json({ error: { message: v.error, type: "bad_request" } });
+      return;
+    }
+    let apiKey = v.apiKey;
+    const providerId = typeof req.body?.providerId === "string" ? req.body.providerId.trim() : "";
+    if (!apiKey && providerId) {
+      const rec = loadCustom().find((r) => r.id === providerId);
+      if (!rec) {
+        res.status(404).json({ error: { message: "unknown custom provider", type: "not_found" } });
+        return;
+      }
+      apiKey = store.getSetting(`provider_key:${customEnvKey(rec.id)}`) ?? process.env[customEnvKey(rec.id)] ?? "";
+    }
+    try {
+      const models = await discoverCustomModels(v.baseUrl, v.wireFormat, apiKey);
+      res.json({ ok: true, models, count: models.length });
+    } catch (err) {
+      res.status(502).json({
+        error: {
+          message: `model discovery failed: ${err instanceof Error ? err.message : "upstream error"}`,
+          type: "upstream_error",
+        },
+      });
+    }
   });
 
   app.post("/api/providers/custom", (req: Request, res: Response) => {

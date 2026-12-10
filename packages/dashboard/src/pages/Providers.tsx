@@ -33,29 +33,82 @@ function CustomProviderForm({
   const [defaultModel, setDefaultModel] = useState(initial?.defaultModel ?? "");
   const [enabled, setEnabled] = useState(initial?.enabled !== false);
   const [busy, setBusy] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [msg, setMsg] = useState("");
+  const [msgErr, setMsgErr] = useState(false);
   const models = [...new Set(modelsText.split(/[\n,]/).map((m) => m.trim()).filter(Boolean))];
   const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm";
   const label = "mb-1 block text-xs font-medium text-zinc-400";
+  const discoverSeq = useRef(0);
+  const autoTried = useRef("");
 
-  const discover = async () => {
-    if (!initial) return;
-    setBusy(true);
-    setMsg("");
+  const baseUrlReady = (() => {
     try {
-      const r = await api.discover(initial.id);
-      setModelsText([...new Set([...models, ...r.models])].join("\n"));
-      setMsg(r.note ?? `${r.models.length} models`);
+      const u = new URL(baseUrl.trim());
+      return (
+        (u.protocol === "http:" || u.protocol === "https:") &&
+        !u.username &&
+        !u.password &&
+        (u.hostname === "localhost" || u.hostname.includes(".") || u.hostname.includes(":"))
+      );
+    } catch {
+      return false;
+    }
+  })();
+
+  const discover = async (auto = false) => {
+    if (!baseUrlReady || discovering) return;
+    const seq = ++discoverSeq.current;
+    setDiscovering(true);
+    if (!auto) setMsg("");
+    try {
+      const r = await api.discoverCustomProvider({
+        baseUrl: baseUrl.trim(),
+        wireFormat,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        ...(!apiKey.trim() && editing ? { providerId: initial!.id } : {}),
+      });
+      if (seq !== discoverSeq.current) return; // stale response
+      if (r.models.length === 0) {
+        setMsgErr(true);
+        setMsg(t("providers.customDiscoverEmpty"));
+        return;
+      }
+      // Append-merge: manually typed models are kept.
+      setModelsText((prev) => {
+        const cur = prev.split(/[\n,]/).map((m) => m.trim()).filter(Boolean);
+        return [...new Set([...cur, ...r.models])].join("\n");
+      });
+      setDefaultModel((prev) => (prev && r.models.includes(prev) ? prev : prev || r.models[0]!));
+      setMsgErr(false);
+      setMsg(t("providers.customDiscovered", { count: r.models.length }));
     } catch (e) {
-      setMsg(String(e));
+      if (seq !== discoverSeq.current) return;
+      setMsgErr(true);
+      setMsg(String(e instanceof Error ? e.message : e));
     } finally {
-      setBusy(false);
+      if (seq === discoverSeq.current) setDiscovering(false);
     }
   };
+
+  // Auto-load once the base URL looks complete (debounced; only while no
+  // models are entered yet, and never twice for the same inputs).
+  useEffect(() => {
+    if (!baseUrlReady || modelsText.trim()) return;
+    const sig = `${baseUrl.trim()}|${wireFormat}|${apiKey.trim()}`;
+    if (autoTried.current === sig) return;
+    const timer = setTimeout(() => {
+      autoTried.current = sig;
+      void discover(true);
+    }, 900);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseUrl, wireFormat, apiKey, modelsText, baseUrlReady]);
 
   const save = async () => {
     setBusy(true);
     setMsg("");
+    setMsgErr(false);
     try {
       const payload = {
         id: id.trim() || slugify(name),
@@ -73,7 +126,8 @@ function CustomProviderForm({
       setMsg(t("providers.customSaved"));
       onSaved(r.provider.id);
     } catch (e) {
-      setMsg(String(e));
+      setMsgErr(true);
+      setMsg(String(e instanceof Error ? e.message : e));
     } finally {
       setBusy(false);
     }
@@ -124,7 +178,7 @@ function CustomProviderForm({
           </select>
         </div>
         <div className="md:col-span-2">
-          <label className={label}>Models (one per line)</label>
+          <label className={label}>{t("providers.customModelsLabel")}</label>
           <textarea value={modelsText} onChange={(e) => setModelsText(e.target.value)} rows={4} placeholder={"model-a\nmodel-b"} className={`${input} font-mono text-xs`} />
         </div>
       </div>
@@ -135,13 +189,11 @@ function CustomProviderForm({
         <button onClick={save} disabled={busy || !name.trim() || !baseUrl.trim() || models.length === 0} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50">
           {busy ? "Saving…" : editing ? "Save changes" : "Add provider"}
         </button>
-        {editing && (
-          <button onClick={discover} disabled={busy} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800 disabled:opacity-50">
-            Discover models
-          </button>
-        )}
+        <button onClick={() => void discover(false)} disabled={busy || discovering || !baseUrlReady} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800 disabled:opacity-50">
+          {discovering ? t("providers.customDiscovering") : t("providers.customDiscover")}
+        </button>
         <button onClick={onCancel} className="rounded-lg border border-zinc-700 px-4 py-2 text-sm hover:bg-zinc-800">Cancel</button>
-        {msg && <span className="text-sm text-zinc-300">{msg}</span>}
+        {msg && <span className={`text-sm ${msgErr ? "text-red-400" : "text-emerald-300"}`}>{msg}</span>}
       </div>
     </div>
   );
@@ -1504,14 +1556,17 @@ function OAuthConnectPanel() {
 }
 
 
-const CATEGORIES: Array<{ id: string; title: string; desc: string; dot: string }> = [
+const CATEGORIES: Array<{ id: string; title: string; desc: string; dot: string; titleKey?: string; descKey?: string }> = [
+  { id: "custom", title: "Custom Providers", desc: "Providers you added yourself — your own base URL, key and models.", dot: "bg-emerald-400", titleKey: "providers.customSection", descKey: "providers.customSectionDesc" },
   { id: "api-key", title: "API Key Providers", desc: "Classic API-key providers — paste a key to connect.", dot: "bg-amber-400" },
   { id: "oauth", title: "OAuth Providers", desc: "Providers authenticated via OAuth — sign in once and tokens rotate automatically.", dot: "bg-blue-400" },
   { id: "cookie", title: "Web Cookie Providers", desc: "These providers use browser web sessions, cookies, or web tokens instead of API keys.", dot: "bg-violet-400" },
   { id: "none", title: "Free / Keyless Providers", desc: "No key needed — public endpoints and anonymous free tiers.", dot: "bg-emerald-400" },
 ];
+// Custom providers get their own first section — their authType is "none"
+// (key optional), which otherwise buries them under Free / Keyless.
 const categoryOf = (c: CatalogEntry): string =>
-  c.authType === "token-import" ? "oauth" : c.authType === "env-creds" ? "api-key" : c.authType;
+  c.custom ? "custom" : c.authType === "token-import" ? "oauth" : c.authType === "env-creds" ? "api-key" : c.authType;
 
 const MEDIA_KINDS: Array<{ id: string; label: string; re: RegExp }> = [
   { id: "image", label: "🖼 Image", re: /dall-e|flux|imagen|stable|sdxl|image|midjourney/i },
@@ -1563,7 +1618,7 @@ function DirectoryCard({
   ) : off ? (
     <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">⏸ Disabled</span>
   ) : live ? (
-    c.authType === "none" ? (
+    c.authType === "none" && !c.hasKey ? (
       <span className="rounded-full bg-sky-900 px-2 py-0.5 text-xs text-sky-300">{t("providers.keylessBadge")}</span>
     ) : (
       <span className="rounded-full bg-emerald-900 px-2 py-0.5 text-xs text-emerald-300">
@@ -1589,7 +1644,10 @@ function DirectoryCard({
         onClick={onOpen}
         className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 transition-colors hover:border-zinc-600 ${off ? "opacity-60" : ""}`}
       >
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{c.name}</h2>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
+          {c.name}
+          {c.custom && <span className="ml-2 rounded bg-emerald-900/60 px-1.5 py-px text-[10px] font-semibold text-emerald-300">{t("providers.customBadge")}</span>}
+        </h2>
         {statusBadge}
         {toggle}
         {live && (
@@ -1812,6 +1870,7 @@ export default function Providers() {
         </button>
         {CATEGORIES.map((cat) => {
           const all = catalog.filter((c) => categoryOf(c) === cat.id);
+          if (all.length === 0) return null;
           const conn = all.filter((c) => c.connected).length;
           return (
             <button
@@ -1820,7 +1879,7 @@ export default function Providers() {
               className={chip(category === cat.id)}
             >
               <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${cat.dot}`} />
-              {cat.title.replace(" Providers", "")} {conn}/{all.length}
+              {(cat.titleKey ? t(cat.titleKey) : cat.title).replace(" Providers", "")} {conn}/{all.length}
             </button>
           );
         })}
@@ -1857,7 +1916,7 @@ export default function Providers() {
           <section key={cat.id} className="mb-8">
             <div className="mb-1 flex flex-wrap items-center gap-3">
               <h2 className="flex items-center gap-2 text-lg font-bold">
-                {cat.title}
+                {cat.titleKey ? t(cat.titleKey) : cat.title}
                 <span className={`h-2 w-2 rounded-full ${cat.dot}`} />
                 <span className="text-sm font-medium text-amber-400">
                   {conn}/{inSection.length}
@@ -1872,7 +1931,7 @@ export default function Providers() {
               </button>
               {st?.msg && <span className="text-xs text-emerald-400">{st.msg}</span>}
             </div>
-            <p className="mb-3 text-xs text-zinc-500">{cat.desc}</p>
+            <p className="mb-3 text-xs text-zinc-500">{cat.descKey ? t(cat.descKey) : cat.desc}</p>
             <div className={compact ? "grid gap-2" : "grid gap-4 md:grid-cols-2 lg:grid-cols-3"}>
               {inSection.map((c) => (
                 <DirectoryCard
