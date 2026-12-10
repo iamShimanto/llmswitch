@@ -1,5 +1,12 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.13 — Tailscale DDG sidecar login wait fixed.**
+> containerboot's default 60s boot timeout restart-looped the sidecar
+> during interactive login, minting a new login URL every minute;
+> `TS_BOOT_TIMEOUT=24h` now gives the operator a full day to approve
+> `llmswitch-ddg`, and the healthcheck no longer marks a correctly
+> waiting (logged-out) sidecar unhealthy.
+>
 > UPDATE 2026-12-10: **v0.1.12 — optional Tailscale exit-node egress for
 > DuckDuckGo only.** A profile-gated userspace Tailscale sidecar exposes an
 > internal HTTP proxy for `LLMSWITCH_DDG_PROXY`; no TUN/NET_ADMIN, no
