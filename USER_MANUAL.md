@@ -491,7 +491,7 @@ into a slim runtime image. Inside the container the gateway runs as
 `node packages/cli/bin/llmswitch.js serve` with `DATA_DIR=/app/data` and
 `HOST=0.0.0.0`.
 
-### DuckDuckGo through a Tailscale exit node (optional, v0.1.12)
+### DuckDuckGo through a Tailscale exit node (optional, v0.1.12; login wait fixed v0.1.13)
 
 Duck.ai can reject datacenter IPs with HTTP 418 `ERR_BN_LIMIT`, even when
 the gateway and model catalog are correct. LLMSwitch includes an optional
@@ -514,7 +514,9 @@ stay direct.
    ```
 
 4. Open the login URL printed in the sidecar logs and approve the
-   `llmswitch-ddg` device in the same tailnet.
+   `llmswitch-ddg` device in the same tailnet. The sidecar waits up to
+   24 hours for this approval; do not restart it while waiting, or a
+   fresh login URL will be minted and the old one will stop working.
 5. Put the approved home exit node's device name or Tailscale IP in
    `.env`, then recreate the sidecar so it selects that exit node:
 
