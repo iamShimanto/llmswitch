@@ -1,5 +1,13 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.16 — per-model settings.** Every model
+> (built-in + custom) can have its own system prompt, max input
+> tokens, max output tokens and context window size — Provider detail
+> → Available Models → Edit settings, with Save/Reset and override
+> badges. Enforced per attempt in the router (prompt prepended only
+> for that model, output capped, over-limit input → clear 400,
+> context reduces the output cap); `/v1/models` reflects overrides.
+>
 > UPDATE 2026-12-10: **v0.1.15 — custom provider model auto-load.**
 > The Add custom provider form now auto-loads models from the typed
 > base URL (+ API key) before saving — debounced auto-discovery plus a

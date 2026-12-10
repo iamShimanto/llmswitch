@@ -16,8 +16,17 @@ export interface CatalogEntry {
   hasKey?: boolean;
   hiddenModels: string[];
   customModels: Array<{ id: string; name?: string }>;
+  contextWindow?: number;
+  modelSettings?: Record<string, ModelSettings>;
   accountStrategy: string | null;
   blockedParams: string;
+}
+
+export interface ModelSettings {
+  systemPrompt?: string;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  contextWindow?: number;
 }
 
 export interface CustomProvider {
@@ -277,6 +286,16 @@ export const api = {
     }),
   deleteCustomProvider: (id: string) =>
     req<{ ok: boolean; deleted: string }>(`/api/providers/custom/${id}`, { method: "DELETE" }),
+  saveModelSettings: (providerId: string, model: string, settings: ModelSettings) =>
+    req<{ ok: boolean; settings: ModelSettings }>(`/api/providers/${providerId}/models/settings`, {
+      method: "PUT",
+      body: JSON.stringify({ model, ...settings }),
+    }),
+  resetModelSettings: (providerId: string, model: string) =>
+    req<{ ok: boolean; settings: ModelSettings }>(
+      `/api/providers/${providerId}/models/settings?model=${encodeURIComponent(model)}`,
+      { method: "DELETE" },
+    ),
   saveProviderKey: (id: string, key: string, accountLabel?: string) =>
     req<{ ok: boolean; connected: boolean; accountId?: string }>(`/api/providers/${id}/key`, {
       method: "POST",

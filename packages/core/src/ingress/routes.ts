@@ -48,7 +48,7 @@ import {
   resolveCodexCreds,
   type CodexCreds,
 } from "../executor/codexOAuth.js";
-import { classifyError, classifyStatus, isVisionNotSupported, UpstreamError } from "../router/errors.js";
+import { classifyError, classifyStatus, isModelLimit, isVisionNotSupported, UpstreamError } from "../router/errors.js";
 import {
   estimatePromptTokens,
   reasoningTokensOfResponse,
@@ -65,6 +65,14 @@ import {
   type CustomProviderRecord,
 } from "../providers/custom.js";
 import { discoverCustomModels, validateDiscoverInput } from "../providers/customDiscover.js";
+import {
+  MODEL_SETTINGS_SETTING,
+  hasModelSettings,
+  modelSettingsKey,
+  parseModelSettings,
+  validateModelSettings,
+  type ModelSettings,
+} from "../providers/modelSettings.js";
 import { createRouter, type Router } from "../router/index.js";
 import { getCoreVersion } from "../version.js";
 import {
@@ -169,6 +177,9 @@ function failedAttempt(
   const tried = attemptedProviders(message);
   if (isVisionNotSupported(err)) {
     return { provider: tried[0] ?? "-", model: requestedModel, errorKind: "vision_not_supported" };
+  }
+  if (isModelLimit(err)) {
+    return { provider: tried[0] ?? "-", model: requestedModel, errorKind: "model_limit_exceeded" };
   }
   if (/no providers connected/.test(message)) {
     return { provider: "-", model: requestedModel, errorKind: "no_providers" };
@@ -391,12 +402,24 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       object: "model",
       owned_by: "llmswitch-auto",
     }));
+    const allModelSettings = parseModelSettings(store.getSetting(MODEL_SETTINGS_SETTING));
     const data = [
       { id: "auto", object: "model", owned_by: "llmswitch" },
       ...autoModels,
       ...comboModels,
       ...providers.flatMap((p) =>
-        p.models.map((m) => ({ id: `${p.id}:${m}`, object: "model", owned_by: p.id })),
+        p.models.map((m) => {
+          const s = allModelSettings[modelSettingsKey(p.id, m)];
+          const ctx = s?.contextWindow ?? p.contextWindow;
+          return {
+            id: `${p.id}:${m}`,
+            object: "model",
+            owned_by: p.id,
+            ...(ctx ? { context_length: ctx } : {}),
+            ...(s?.maxInputTokens ? { max_input_tokens: s.maxInputTokens } : {}),
+            ...(s?.maxOutputTokens ? { max_output_tokens: s.maxOutputTokens } : {}),
+          };
+        }),
       ),
     ];
     res.json({ object: "list", data });
@@ -678,7 +701,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
-      const status = vision ? 400 : /no providers connected/.test(message) ? 503 : 502;
+      const limit = isModelLimit(err);
+      const status = vision || limit ? 400 : /no providers connected/.test(message) ? 503 : 502;
       const attempt = failedAttempt(err, body.model);
       const errLatency = Date.now() - started;
       store.logUsage({
@@ -709,10 +733,10 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
       sendTerminalRouteError(res, {
         status,
-        body: { error: { message, type: vision ? "vision_not_supported" : "upstream_error" } },
+        body: { error: { message, type: vision ? "vision_not_supported" : limit ? "model_limit_exceeded" : "upstream_error" } },
         streamFormat: "openai",
         message,
-        errorType: vision ? "vision_not_supported" : "upstream_error",
+        errorType: vision ? "vision_not_supported" : limit ? "model_limit_exceeded" : "upstream_error",
       });
     }
   });
@@ -1069,7 +1093,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
-      const status = vision ? 400 : /no providers connected/.test(message) ? 503 : 502;
+      const limit = isModelLimit(err);
+      const status = vision || limit ? 400 : /no providers connected/.test(message) ? 503 : 502;
       const attempt = failedAttempt(err, String(body.model));
       const errLatency = Date.now() - started;
       store.logUsage({
@@ -1096,10 +1121,10 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
       sendTerminalRouteError(res, {
         status,
-        body: { type: "error", error: { type: vision ? "invalid_request_error" : "api_error", message } },
+        body: { type: "error", error: { type: vision || limit ? "invalid_request_error" : "api_error", message } },
         streamFormat: "anthropic",
         message,
-        errorType: vision ? "invalid_request_error" : "api_error",
+        errorType: vision || limit ? "invalid_request_error" : "api_error",
       });
     }
   });
@@ -1267,7 +1292,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       res.json(out);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const status = /no providers connected/.test(message) ? 503 : 502;
+      const limit = isModelLimit(err);
+      const status = limit ? 400 : /no providers connected/.test(message) ? 503 : 502;
       const attempt = failedAttempt(err, model);
       const errLatency = Date.now() - started;
       store.logUsage({
@@ -1294,10 +1320,10 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       });
       sendTerminalRouteError(res, {
         status,
-        body: { error: { message, type: "upstream_error" } },
+        body: { error: { message, type: limit ? "model_limit_exceeded" : "upstream_error" } },
         streamFormat: "responses",
         message,
-        errorType: "upstream_error",
+        errorType: limit ? "model_limit_exceeded" : "upstream_error",
       });
     }
   });
@@ -1492,11 +1518,11 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         fullBody: { model, messages: [{ role: "user", content: promptText }] },
       });
       sendTerminalRouteError(res, {
-        status: /no providers connected/.test(message) ? 503 : 502,
-        body: { error: { message, type: "upstream_error" } },
+        status: isModelLimit(err) ? 400 : /no providers connected/.test(message) ? 503 : 502,
+        body: { error: { message, type: isModelLimit(err) ? "model_limit_exceeded" : "upstream_error" } },
         streamFormat: "openai",
         message,
-        errorType: "upstream_error",
+        errorType: isModelLimit(err) ? "model_limit_exceeded" : "upstream_error",
       });
     }
   });
@@ -3104,6 +3130,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         return [];
       }
     };
+    const allModelSettings = parseModelSettings(store.getSetting(MODEL_SETTINGS_SETTING));
     res.json(
       deps.registry.all().map((d) => {
         // Hidden models leave routing, so re-merge them for display.
@@ -3138,6 +3165,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           enabled: d.custom ? d.enabled !== false && store.getSetting(`provider_off:${d.id}`) !== "1" : store.getSetting(`provider_off:${d.id}`) !== "1",
           hiddenModels,
           customModels,
+          contextWindow: d.contextWindow,
+          modelSettings: Object.fromEntries(
+            models
+              .map((m) => [m, allModelSettings[modelSettingsKey(d.id, m)]] as const)
+              .filter(([, s]) => hasModelSettings(s)),
+          ),
           accountStrategy: store.getSetting(`account_strategy:${d.id}`),
           blockedParams: store.getSetting(`param_block:${d.id}`) ?? "",
         };
@@ -3265,6 +3298,76 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
     store.audit("provider.custom_deleted", rec.id, rec.name);
     deps.refreshProviders?.();
     res.json({ ok: true, deleted: rec.id });
+  });
+
+  // ---- Per-model settings (system prompt / token limits; every model) ----
+  const loadModelSettings = (): Record<string, ModelSettings> =>
+    parseModelSettings(store.getSetting(MODEL_SETTINGS_SETTING));
+  const saveModelSettings = (map: Record<string, ModelSettings>) =>
+    store.setSetting(MODEL_SETTINGS_SETTING, JSON.stringify(map));
+
+  app.get("/api/providers/:id/models/settings", (req: Request, res: Response) => {
+    const def = deps.registry?.get(req.params.id);
+    if (!def) {
+      res.status(404).json({ error: { message: "unknown provider", type: "not_found" } });
+      return;
+    }
+    const prefix = `${def.id}:`;
+    const settings = Object.fromEntries(
+      Object.entries(loadModelSettings())
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([k, v]) => [k.slice(prefix.length), v]),
+    );
+    res.json({ provider: def.id, contextWindow: def.contextWindow, settings });
+  });
+
+  app.put("/api/providers/:id/models/settings", (req: Request, res: Response) => {
+    const def = deps.registry?.get(req.params.id);
+    if (!def) {
+      res.status(404).json({ error: { message: "unknown provider", type: "not_found" } });
+      return;
+    }
+    const model = typeof req.body?.model === "string" ? req.body.model.trim() : "";
+    if (!model || model.length > 200 || /\s/.test(model)) {
+      res.status(400).json({ error: { message: "model is required (no whitespace, max 200 chars)", type: "bad_request" } });
+      return;
+    }
+    const v = validateModelSettings(req.body ?? {});
+    if (!v.ok) {
+      res.status(400).json({ error: { message: v.error, type: "bad_request" } });
+      return;
+    }
+    const map = loadModelSettings();
+    const key = modelSettingsKey(def.id, model);
+    if (hasModelSettings(v.value)) map[key] = v.value;
+    else delete map[key];
+    saveModelSettings(map);
+    store.audit(
+      hasModelSettings(v.value) ? "model.settings_updated" : "model.settings_reset",
+      key,
+      Object.keys(v.value).join(",") || "default",
+    );
+    res.json({ ok: true, provider: def.id, model, settings: v.value });
+  });
+
+  app.delete("/api/providers/:id/models/settings", (req: Request, res: Response) => {
+    const def = deps.registry?.get(req.params.id);
+    if (!def) {
+      res.status(404).json({ error: { message: "unknown provider", type: "not_found" } });
+      return;
+    }
+    const model =
+      (typeof req.body?.model === "string" ? req.body.model.trim() : "") ||
+      (typeof req.query.model === "string" ? req.query.model.trim() : "");
+    if (!model) {
+      res.status(400).json({ error: { message: "model is required", type: "bad_request" } });
+      return;
+    }
+    const map = loadModelSettings();
+    delete map[modelSettingsKey(def.id, model)];
+    saveModelSettings(map);
+    store.audit("model.settings_reset", modelSettingsKey(def.id, model), "default");
+    res.json({ ok: true, provider: def.id, model, settings: {} });
   });
 
   // Save a provider API key from the dashboard (stored in the local DB as a

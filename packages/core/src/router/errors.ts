@@ -105,3 +105,19 @@ export class VisionNotSupportedError extends UpstreamError {
 export function isVisionNotSupported(err: unknown): err is VisionNotSupportedError {
   return err instanceof VisionNotSupportedError;
 }
+
+/**
+ * Typed client error: the request exceeds an admin-set per-model limit
+ * (max input tokens / context window). HTTP 400, never retried.
+ */
+export class ModelLimitError extends UpstreamError {
+  readonly errorType = "model_limit_exceeded";
+  constructor(message: string) {
+    super("bad_request", 400, message);
+    this.name = "ModelLimitError";
+  }
+}
+
+export function isModelLimit(err: unknown): err is ModelLimitError {
+  return err instanceof ModelLimitError;
+}

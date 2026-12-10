@@ -22,6 +22,11 @@ import {
   customProviderDef,
   parseCustomProviders,
 } from "./providers/custom.js";
+import {
+  MODEL_SETTINGS_SETTING,
+  modelSettingsKey,
+  parseModelSettings,
+} from "./providers/modelSettings.js";
 import type { ResolvedProvider } from "./providers/types.js";
 
 export interface ServerContext {
@@ -253,6 +258,10 @@ export function createServer(
       const text = store.getSetting("gsp_text");
       return text && text.trim() ? text : null;
     },
+    modelSettings: (providerId, model) =>
+      parseModelSettings(store.getSetting(MODEL_SETTINGS_SETTING))[
+        modelSettingsKey(providerId, model)
+      ],
   });
   const routingLog = new RoutingEventLog();
 

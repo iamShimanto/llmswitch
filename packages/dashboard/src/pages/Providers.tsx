@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "../i18n";
-import { api, getAdminKey, getSession, type CatalogEntry, type OAuthStatus, type ProviderAccount, type ProviderInfo } from "../api";
+import { api, getAdminKey, getSession, type CatalogEntry, type ModelSettings, type OAuthStatus, type ProviderAccount, type ProviderInfo } from "../api";
 
 
 const BROWSER_OAUTH_IDS = ["antigravity", "claude", "codex"];
@@ -425,6 +425,108 @@ function AccountsSection({ p, onChanged }: { p: ProviderInfo; onChanged: () => v
   );
 }
 
+/** Per-model settings editor: system prompt + token limits (every model). */
+function ModelSettingsEditor({
+  providerId,
+  model,
+  initial,
+  catalogContextWindow,
+  onDone,
+}: {
+  providerId: string;
+  model: string;
+  initial?: ModelSettings;
+  catalogContextWindow?: number;
+  onDone: () => void;
+}) {
+  const { t } = useLang();
+  const [systemPrompt, setSystemPrompt] = useState(initial?.systemPrompt ?? "");
+  const [maxInput, setMaxInput] = useState(initial?.maxInputTokens ? String(initial.maxInputTokens) : "");
+  const [maxOutput, setMaxOutput] = useState(initial?.maxOutputTokens ? String(initial.maxOutputTokens) : "");
+  const [contextWindow, setContextWindow] = useState(initial?.contextWindow ? String(initial.contextWindow) : "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [msgErr, setMsgErr] = useState(false);
+  const input = "w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm";
+  const label = "mb-1 block text-xs font-medium text-zinc-400";
+  const num = (v: string) => (v.trim() ? Number(v) : undefined);
+
+  const save = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await api.saveModelSettings(providerId, model, {
+        ...(systemPrompt.trim() ? { systemPrompt: systemPrompt.trim() } : {}),
+        ...(num(maxInput) !== undefined ? { maxInputTokens: num(maxInput) } : {}),
+        ...(num(maxOutput) !== undefined ? { maxOutputTokens: num(maxOutput) } : {}),
+        ...(num(contextWindow) !== undefined ? { contextWindow: num(contextWindow) } : {}),
+      });
+      setMsgErr(false);
+      setMsg(t("providers.modelSettingsSaved"));
+      onDone();
+    } catch (e) {
+      setMsgErr(true);
+      setMsg(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await api.resetModelSettings(providerId, model);
+      setSystemPrompt("");
+      setMaxInput("");
+      setMaxOutput("");
+      setContextWindow("");
+      setMsgErr(false);
+      setMsg(t("providers.modelSettingsReset"));
+      onDone();
+    } catch (e) {
+      setMsgErr(true);
+      setMsg(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mb-3 rounded-xl border border-emerald-900/60 bg-zinc-950 p-4">
+      <h3 className="text-sm font-semibold">
+        {t("providers.modelSettings")} · <span className="font-mono text-xs">{providerId}:{model}</span>
+      </h3>
+      <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <div className="md:col-span-3">
+          <label className={label}>{t("providers.modelSystemPrompt")}</label>
+          <textarea value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} rows={3} placeholder={t("providers.modelSystemPromptHint")} className={input} />
+        </div>
+        <div>
+          <label className={label}>{t("providers.modelMaxInput")}</label>
+          <input type="number" min={1} value={maxInput} onChange={(e) => setMaxInput(e.target.value)} placeholder={t("providers.modelUnset")} className={input} />
+        </div>
+        <div>
+          <label className={label}>{t("providers.modelMaxOutput")}</label>
+          <input type="number" min={1} value={maxOutput} onChange={(e) => setMaxOutput(e.target.value)} placeholder={t("providers.modelUnset")} className={input} />
+        </div>
+        <div>
+          <label className={label}>{t("providers.modelContextWindow")}</label>
+          <input type="number" min={1} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} placeholder={catalogContextWindow ? String(catalogContextWindow) : t("providers.modelUnset")} className={input} />
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button onClick={save} disabled={busy} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50">
+          {busy ? "…" : t("providers.modelSettingsSave")}
+        </button>
+        <button onClick={reset} disabled={busy} className="rounded-lg border border-zinc-700 px-4 py-1.5 text-sm hover:bg-zinc-800 disabled:opacity-50">
+          {t("providers.modelSettingsResetBtn")}
+        </button>
+        {msg && <span className={`text-sm ${msgErr ? "text-red-400" : "text-emerald-300"}`}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 function ProviderDetail({
   p,
   connected,
@@ -551,6 +653,7 @@ function ProviderDetail({
     () => new Set(entry?.hiddenModels ?? []),
   );
   const [modelQuery, setModelQuery] = useState("");
+  const [editingModel, setEditingModel] = useState<string | null>(null);
   const [visFilter, setVisFilter] = useState<"all" | "visible" | "hidden">("all");
   const [customId, setCustomId] = useState("");
   const [customName, setCustomName] = useState("");
@@ -1068,8 +1171,18 @@ function ProviderDetail({
               .map((m) => {
               const r = modelTests[m];
               const hidden = hiddenModels.has(m);
+              const ms = entry?.modelSettings?.[m];
+              const msSummary = ms
+                ? [
+                    ms.systemPrompt ? "prompt" : "",
+                    ms.maxInputTokens ? `in≤${ms.maxInputTokens}` : "",
+                    ms.maxOutputTokens ? `out≤${ms.maxOutputTokens}` : "",
+                    ms.contextWindow ? `ctx ${ms.contextWindow}` : "",
+                  ].filter(Boolean).join(" · ")
+                : "";
               return (
-                <div key={m} className={`flex items-center gap-3 py-2 ${hidden ? "opacity-50" : ""}`}>
+                <div key={m}>
+                <div className={`flex items-center gap-3 py-2 ${hidden ? "opacity-50" : ""}`}>
                   <span className="min-w-0 flex-1" title={m}>
                     <span className="block truncate font-mono text-xs text-zinc-200">
                       {p.id}/{m}
@@ -1080,6 +1193,11 @@ function ProviderDetail({
                         <span className="shrink-0 rounded bg-emerald-900/60 px-1.5 py-px text-[10px] font-semibold text-emerald-300">CUSTOM</span>
                       ) : (
                         <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-px text-[10px] font-semibold text-zinc-400">BUILT-IN</span>
+                      )}
+                      {msSummary && (
+                        <span className="shrink-0 rounded bg-sky-900/60 px-1.5 py-px text-[10px] font-semibold text-sky-300" title={msSummary}>
+                          {msSummary}
+                        </span>
                       )}
                     </span>
                   </span>
@@ -1118,12 +1236,28 @@ function ProviderDetail({
                     </button>
                   )}
                   <button
+                    onClick={() => setEditingModel(editingModel === m ? null : m)}
+                    className="shrink-0 rounded-lg border border-zinc-700 px-3 py-1 text-xs hover:bg-zinc-800"
+                  >
+                    {t("providers.modelSettingsEdit")}
+                  </button>
+                  <button
                     onClick={() => testModel(m)}
                     disabled={r?.state === "running" || !connected}
                     className="shrink-0 rounded-lg bg-zinc-800 px-3 py-1 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
                   >
                     {r?.state === "running" ? "Testing…" : "Test"}
                   </button>
+                </div>
+                {editingModel === m && (
+                  <ModelSettingsEditor
+                    providerId={p.id}
+                    model={m}
+                    initial={ms}
+                    catalogContextWindow={entry?.contextWindow}
+                    onDone={onChanged}
+                  />
+                )}
                 </div>
               );
             })}
