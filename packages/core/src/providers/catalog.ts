@@ -679,8 +679,14 @@ export const CATALOG_PROVIDERS: ProviderDef[] = [
     envKey: "DUCKDUCKGO_WEB_API_KEY",
     envBaseUrl: "DUCKDUCKGO_WEB_BASE_URL",
     authType: "none",
-    models: ["gpt-5.4-mini", "gpt-5.6-luna", "claude-haiku-4-5", "mistral-small-2603", "tinfoil/gpt-oss-120b", "tinfoil/gemma4-31b", "duck-image"],
-    defaultModel: "gpt-5.4-mini",
+    // Free-tier ids verified against duck.ai's live /duckchat/v1/models
+    // catalog (2026-12-10): GPT-6 Luna is the upstream new-chat default;
+    // Mistral Small 4's wire id remains mistral-small-2603. Paid-tier
+    // models from that catalog are intentionally not listed (anonymous
+    // sessions cannot use them). duck-image is our synthetic id for the
+    // GenerateImage delegation flow (supported by gpt-6-luna upstream).
+    models: ["gpt-6-luna", "gpt-5.4-mini", "claude-haiku-5-5", "mistral-small-2603", "tinfoil/gpt-oss-120b", "tinfoil/gemma4-31b", "duck-image"],
+    defaultModel: "gpt-6-luna",
     costTier: 1,
   },
   {
@@ -2930,8 +2936,8 @@ export const CATALOG_PROVIDERS: ProviderDef[] = [
     wireFormat: "openai",
     authType: "cookie",
     envKey: "DUCKDUCKGO_COOKIES",
-    models: ["gpt-5.4-mini", "gpt-5.6-luna", "claude-haiku-4-5", "mistral-small-2603"],
-    defaultModel: "gpt-5.4-mini",
+    models: ["gpt-6-luna", "gpt-5.4-mini", "claude-haiku-5-5", "mistral-small-2603", "tinfoil/gpt-oss-120b", "tinfoil/gemma4-31b"],
+    defaultModel: "gpt-6-luna",
     costTier: 1,
   },
   {

@@ -75,22 +75,36 @@ function normalizeMessages(messages: ChatMessage[]): Array<{ role: string; conte
   return out;
 }
 
-/** Model aliases (ported from OmniRoute's duckduckgo-web/models.ts). */
+/**
+ * Model aliases: older catalog ids keep working by mapping onto the
+ * current duck.ai free-tier ids (verified live via /duckchat/v1/models,
+ * 2026-12-10), so existing combos/clients/default-model overrides that
+ * still name gpt-5.6-luna or claude-haiku-4-5 don't break.
+ */
 const MODEL_ALIASES: Record<string, string> = {
   "gpt-4o-mini": "gpt-5.4-mini",
   "gpt-5-mini": "gpt-5.4-mini",
   "o3-mini": "gpt-5.4-mini",
   "gpt-5.4-nano": "gpt-5.4-mini",
   "llama-4-scout": "gpt-5.4-mini",
-  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+  "gpt-5.6-luna": "gpt-6-luna",
+  "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+  "claude-haiku-4-5": "claude-haiku-5-5",
   "mistral-small-2501": "mistral-small-2603",
+  "mistral-small-4": "mistral-small-2603",
   "gpt-oss-120b": "tinfoil/gpt-oss-120b",
   "gemma4-31b": "tinfoil/gemma4-31b",
 };
 
-/** reasoningEffort is REQUIRED by duckchat — omitting it earns ERR_BAD_REQUEST. */
-function reasoningEffort(model: string): string {
-  if (model === "claude-haiku-4-5" || model === "tinfoil/gpt-oss-120b") return "low";
+/**
+ * Per-model reasoningEffort from the live duck.ai catalog: gpt-oss only
+ * accepts "low"; Mistral Small 4 supports none at all, so the field must
+ * be OMITTED for it; every other free model accepts "none" (the upstream
+ * new-chat default). Sending an unsupported value earns ERR_BAD_REQUEST.
+ */
+function reasoningEffort(model: string): string | null {
+  if (model === "mistral-small-2603") return null;
+  if (model === "tinfoil/gpt-oss-120b") return "low";
   return "none";
 }
 
@@ -465,7 +479,7 @@ export async function executeDuckDuckGoChat(
       },
       messages: normalizeMessages(body.messages),
       canUseTools: false,
-      reasoningEffort: reasoningEffort(wireModel),
+      ...(reasoningEffort(wireModel) ? { reasoningEffort: reasoningEffort(wireModel) } : {}),
       canUseApproxLocation: null,
       canDelegateImageGeneration: null,
       durableStream: durableStream(),

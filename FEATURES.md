@@ -1,5 +1,15 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.10 — DuckDuckGo catalog matches current duck.ai.**
+> Built-in free models are now GPT-6 Luna (default), GPT-5.4 mini, Claude
+> Haiku 5.5, Mistral Small 4 (`mistral-small-2603`), gpt-oss 120B and
+> Gemma 4 31B, verified against duck.ai's live `/duckchat/v1/models`;
+> legacy ids (`gpt-5.6-luna`, `claude-haiku-4-5`) alias onto their
+> replacements, and per-model `reasoningEffort` follows the live catalog
+> (omitted for Mistral, `low` for gpt-oss). Note: Duck.ai still answers
+> HTTP 418 `ERR_BN_LIMIT` from flagged datacenter IPs — a clean egress
+> via `LLMSWITCH_DDG_PROXY` remains required there.
+>
 > UPDATE 2026-12-08: **v0.1.9 — long streams use an idle timeout.**
 > Streaming upstream timeout is no longer a 120s total cap: it resets
 > on headers and every chunk (default 300s idle, admin-configurable in
