@@ -24,10 +24,51 @@ services:
       NODE_OPTIONS: --max-http-header-size=131072
       # Duck.ai 418s datacenter IPs even with a solved challenge — set this
       # to a clean egress proxy URL (http(s)://) to route DuckDuckGo calls
-      # through it; empty (default) means direct egress.
+      # through it; empty (default) means direct egress. For the optional
+      # Tailscale sidecar below, use http://tailscale-ddg:1055 only after
+      # its home exit node is approved and verified.
       LLMSWITCH_DDG_PROXY: ${LLMSWITCH_DDG_PROXY:-}
     depends_on:
       - browser-bridge
+
+  # Optional DuckDuckGo-only egress through a Tailscale exit node.
+  # Enable with: docker compose --profile ddg-tailscale up -d tailscale-ddg
+  # Userspace networking + an internal HTTP proxy: no TUN/NET_ADMIN, no
+  # published ports, and no host/gateway-wide route changes. Only requests
+  # the gateway explicitly sends to LLMSWITCH_DDG_PROXY use this path.
+  tailscale-ddg:
+    image: tailscale/tailscale:stable
+    container_name: llmswitch-tailscale-ddg
+    hostname: llmswitch-ddg
+    restart: unless-stopped
+    profiles:
+      - ddg-tailscale
+    entrypoint:
+      - /bin/sh
+      - /usr/local/bin/tailscale-ddg-entrypoint.sh
+    environment:
+      TS_USERSPACE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: llmswitch-ddg
+      TS_SOCKET: /tmp/tailscaled.sock
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: 0.0.0.0:1055
+      TS_SOCKS5_SERVER: 0.0.0.0:1056
+      TS_AUTH_ONCE: "true"
+      # Home device name or Tailscale IP, e.g. my-home-pc or 100.x.y.z.
+      # Leave empty for the first interactive login, then set + recreate.
+      LLMSWITCH_DDG_EXIT_NODE: ${LLMSWITCH_DDG_EXIT_NODE:-}
+    volumes:
+      - tailscale-ddg-state:/var/lib/tailscale
+      - ./docker/tailscale-ddg-entrypoint.sh:/usr/local/bin/tailscale-ddg-entrypoint.sh:ro
+    expose:
+      - "1055"
+      - "1056"
+    healthcheck:
+      test: ["CMD", "tailscale", "--socket=/tmp/tailscaled.sock", "status", "--peers=false"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   browser-bridge:
     build: ./services/browser-bridge
@@ -41,3 +82,4 @@ services:
 
 volumes:
   llmswitch-data:
+  tailscale-ddg-state:
