@@ -1,5 +1,12 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-10: **v0.1.12 — optional Tailscale exit-node egress for
+> DuckDuckGo only.** A profile-gated userspace Tailscale sidecar exposes an
+> internal HTTP proxy for `LLMSWITCH_DDG_PROXY`; no TUN/NET_ADMIN, no
+> published ports, and no gateway/VPS-wide routing. It still requires the
+> operator to approve the sidecar and a home exit node before DDG can use
+> that residential path.
+>
 > UPDATE 2026-12-10: **v0.1.11 — superseded DuckDuckGo ids no longer
 > resurrect from saved dashboard state** (discovered-models snapshot /
 > stored default migrate onto GPT-6 Luna / Claude Haiku 5.5).

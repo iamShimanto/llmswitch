@@ -491,6 +491,55 @@ into a slim runtime image. Inside the container the gateway runs as
 `node packages/cli/bin/llmswitch.js serve` with `DATA_DIR=/app/data` and
 `HOST=0.0.0.0`.
 
+### DuckDuckGo through a Tailscale exit node (optional, v0.1.12)
+
+Duck.ai can reject datacenter IPs with HTTP 418 `ERR_BN_LIMIT`, even when
+the gateway and model catalog are correct. LLMSwitch includes an optional
+Docker Compose profile that runs Tailscale in userspace mode as a sidecar
+and exposes an HTTP proxy only inside the Compose network. Only
+DuckDuckGo requests use that proxy; all other providers and VPS traffic
+stay direct.
+
+1. Install Tailscale on a home Windows or Android device and sign in to
+   the same tailnet you will use for the server sidecar.
+2. On that home device, enable **Run exit node**. In the Tailscale admin
+   console, open **Machines**, choose the home device, open **Edit route
+   settings**, and enable **Use as exit node**. Keep the device online and
+   awake whenever DuckDuckGo should work.
+3. Start only the sidecar:
+
+   ```bash
+   docker compose --profile ddg-tailscale up -d tailscale-ddg
+   docker compose --profile ddg-tailscale logs -f tailscale-ddg
+   ```
+
+4. Open the login URL printed in the sidecar logs and approve the
+   `llmswitch-ddg` device in the same tailnet.
+5. Put the approved home exit node's device name or Tailscale IP in
+   `.env`, then recreate the sidecar so it selects that exit node:
+
+   ```bash
+   LLMSWITCH_DDG_EXIT_NODE=my-home-pc
+   docker compose --profile ddg-tailscale up -d --force-recreate tailscale-ddg
+   ```
+
+6. Verify the sidecar is connected, then point only DuckDuckGo at its
+   internal proxy and recreate the gateway:
+
+   ```bash
+   docker exec llmswitch-tailscale-ddg tailscale --socket=/tmp/tailscaled.sock status
+   # .env:
+   LLMSWITCH_DDG_PROXY=http://tailscale-ddg:1055
+   docker compose up -d --force-recreate llmswitch
+   ```
+
+7. Run the DuckDuckGo provider **Test** in the dashboard. Do not treat
+   setup as working until that real test passes.
+
+If the home device goes offline, sleeps, or stops advertising the exit
+node, DuckDuckGo will fail; other providers are unaffected. Removing
+`LLMSWITCH_DDG_PROXY` returns DuckDuckGo to direct server egress.
+
 ### Docker notes
 
 - Provider keys go in `.env` next to `docker-compose.yml` (compose reads it
