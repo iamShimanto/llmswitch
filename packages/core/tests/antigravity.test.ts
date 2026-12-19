@@ -162,6 +162,79 @@ describe("executeAntigravity", () => {
     expect(res.response!.choices[0].message.content).toBe("final answer");
   });
 
+  it("returns tool_calls from functionCall parts (cumulative snapshots deduped)", async () => {
+    const fcPart = {
+      functionCall: { name: "shell", args: { command: "echo hi" } },
+      thoughtSignature: "sig-agy",
+    };
+    const snap = (parts: unknown[], finishReason?: string) =>
+      sseEvent({
+        response: {
+          candidates: [{ content: { parts }, ...(finishReason ? { finishReason } : {}) }],
+          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 5, totalTokenCount: 8 },
+        },
+      });
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response(snap([fcPart]) + snap([fcPart], "STOP"), {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+    const toolBody = {
+      ...body,
+      tools: [{
+        type: "function" as const,
+        function: {
+          name: "shell",
+          description: "Run a shell command",
+          parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+        },
+      }],
+      tool_choice: "required",
+    };
+    const res = await executeAntigravity("gemini-3.8-flash-high", toolBody, creds, { fetchFn, sleep: async () => {} });
+    const choice = res.response!.choices[0]!;
+    expect(choice.finish_reason).toBe("tool_calls");
+    expect(choice.message.tool_calls).toHaveLength(1);
+    expect(choice.message.tool_calls![0]!.function).toEqual({
+      name: "shell",
+      arguments: '{"command":"echo hi"}',
+    });
+    expect(choice.message.tool_calls![0]!.thought_signature).toBe("sig-agy");
+    const sent = JSON.parse((fetchFn.mock.calls[0] as [string, RequestInit])[1].body as string) as any;
+    expect(sent.request.tools[0].functionDeclarations[0].name).toBe("shell");
+    expect(sent.request.toolConfig.functionCallingConfig.mode).toBe("ANY");
+  });
+
+  it("streams tool_calls deltas", async () => {
+    const payload = {
+      response: {
+        candidates: [{
+          content: { parts: [{ functionCall: { name: "shell", args: { command: "echo hi" } } }] },
+          finishReason: "STOP",
+        }],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 5, totalTokenCount: 8 },
+      },
+    };
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response(sseEvent(payload), { status: 200, headers: { "content-type": "text/event-stream" } }),
+    );
+    const res = await executeAntigravity(
+      "gemini-3.8-flash-high",
+      { ...body, stream: true },
+      creds,
+      { fetchFn, sleep: async () => {} },
+    );
+    const chunks: any[] = [];
+    for await (const c of res.stream!) chunks.push(c);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].choices[0].finish_reason).toBe("tool_calls");
+    expect(chunks[0].choices[0].delta.tool_calls[0].function).toEqual({
+      name: "shell",
+      arguments: '{"command":"echo hi"}',
+    });
+  });
+
   it("throws a typed auth error on 401/403 with a login hint", async () => {
     const fetchFn = vi.fn().mockResolvedValue(new Response("denied", { status: 401 }));
     await expect(executeAntigravity("gemini-3.8-flash-high", body, creds, { fetchFn })).rejects.toThrow(

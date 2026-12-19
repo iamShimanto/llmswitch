@@ -465,6 +465,9 @@ export function fromAnthropicRequest(body: any): ChatCompletionRequest {
             id: typeof b.id === "string" ? b.id : undefined,
             type: "function",
             function: { name: String(b.name ?? ""), arguments: JSON.stringify(b.input ?? {}) },
+            ...(typeof b.thought_signature === "string" && b.thought_signature
+              ? { thought_signature: b.thought_signature }
+              : {}),
           });
         } else if (b?.type === "image") {
           const src = (b.source ?? {}) as Record<string, unknown>;
@@ -553,6 +556,11 @@ export function toAnthropicResponse(resp: ChatCompletionResponse, model: string)
       id: tc.id ?? `toolu_${Date.now()}`,
       name: tc.function?.name ?? "",
       input: safeJsonParse(tc.function?.arguments),
+      // Gemini 3 thoughtSignature rides along so the client echoes it
+      // back in history and the next turn can return it upstream.
+      ...((tc as { thought_signature?: string }).thought_signature
+        ? { thought_signature: (tc as { thought_signature?: string }).thought_signature }
+        : {}),
     });
   }
   if (content.length === 0) content.push({ type: "text", text: "" });

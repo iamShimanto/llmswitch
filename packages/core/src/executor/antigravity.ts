@@ -28,9 +28,10 @@ import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
   ResolvedProvider,
+  ToolCall,
 } from "../providers/types.js";
 import { classifyStatus, UpstreamError } from "../router/errors.js";
-import { toGeminiRequest } from "../translator/gemini.js";
+import { geminiPartsToToolCalls, toGeminiRequest } from "../translator/gemini.js";
 import type { ExecuteResult } from "./http.js";
 
 /* ------------------------------------------------------------------ *
@@ -359,7 +360,7 @@ export function imageMarkdown(images?: AgyImage[]): string {
     .join("\n\n");
 }
 
-function extractText(payload: any): { text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[] } {
+function extractText(payload: any): { text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[]; toolCalls: ToolCall[] } {
   const resp = payload?.response ?? payload;
   const candidate = resp?.candidates?.[0];
   const parts: Array<{ text?: string; thought?: boolean }> = candidate?.content?.parts ?? [];
@@ -378,10 +379,16 @@ function extractText(payload: any): { text: string; finishReason: string; usage:
     }
   }
   const usage = resp?.usageMetadata ?? {};
+  const toolCalls = geminiPartsToToolCalls(parts);
   return {
     text,
     images,
-    finishReason: candidate?.finishReason === "MAX_TOKENS" ? "length" : "stop",
+    toolCalls,
+    finishReason: toolCalls.length
+      ? "tool_calls"
+      : candidate?.finishReason === "MAX_TOKENS"
+        ? "length"
+        : "stop",
     usage: {
       prompt_tokens: usage.promptTokenCount ?? 0,
       completion_tokens: usage.candidatesTokenCount ?? 0,
@@ -392,7 +399,7 @@ function extractText(payload: any): { text: string; finishReason: string; usage:
 
 async function* parseAntigravitySSE(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-): AsyncGenerator<{ text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[] }> {
+): AsyncGenerator<{ text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[]; toolCalls: ToolCall[] }> {
   const decoder = new TextDecoder();
   let buf = "";
   // Cloud Code events are CUMULATIVE snapshots (each carries the full text
@@ -402,7 +409,10 @@ async function* parseAntigravitySSE(
   let prev = "";
   // Snapshots repeat earlier image parts too — emit each image once.
   const seenImages = new Set<string>();
-  const convert = (raw: { text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[] }) => {
+  // Cumulative snapshots repeat functionCall parts too — emit each once
+  // (keyed by signature, else name+args; ids are generated per snapshot).
+  const seenToolCalls = new Set<string>();
+  const convert = (raw: { text: string; finishReason: string; usage: Record<string, number>; images: AgyImage[]; toolCalls: ToolCall[] }) => {
     let delta = raw.text;
     if (delta.startsWith(prev)) delta = delta.slice(prev.length);
     prev = raw.text;
@@ -412,7 +422,13 @@ async function* parseAntigravitySSE(
       seenImages.add(key);
       return true;
     });
-    return { ...raw, text: delta, images };
+    const toolCalls = raw.toolCalls.filter((tc) => {
+      const key = tc.thought_signature ?? `${tc.function.name}:${tc.function.arguments}`;
+      if (seenToolCalls.has(key)) return false;
+      seenToolCalls.add(key);
+      return true;
+    });
+    return { ...raw, text: delta, images, toolCalls };
   };
   function* drain(block: string) {
     for (const line of block.split("\n")) {
@@ -516,12 +532,32 @@ export async function executeAntigravity(
           for await (const ev of parseAntigravitySSE(res.body!.getReader())) {
             const md = imageMarkdown(ev.images);
             const content = md ? (ev.text ? `${ev.text}\n\n${md}` : md) : ev.text;
-            if (!content) continue;
+            if (!content && !ev.toolCalls.length) continue;
             yield {
               id: `chatcmpl-${Date.now()}`,
               object: "chat.completion.chunk",
               model,
-              choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
+              choices: [{
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  ...(content ? { content } : {}),
+                  ...(ev.toolCalls.length
+                    ? {
+                        tool_calls: ev.toolCalls.map((tc, index) => ({
+                          index,
+                          id: tc.id,
+                          type: "function",
+                          function: { name: tc.function.name, arguments: tc.function.arguments },
+                          ...(tc.thought_signature
+                            ? { thought_signature: tc.thought_signature }
+                            : {}),
+                        })),
+                      }
+                    : {}),
+                },
+                finish_reason: ev.toolCalls.length ? "tool_calls" : null,
+              }],
             };
           }
         } finally {
@@ -539,12 +575,14 @@ export async function executeAntigravity(
     clearTimeout(timer);
     let full = "";
     const allImages: AgyImage[] = [];
+    const allToolCalls: ToolCall[] = [];
     let usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     let finishReason = "stop";
     if (res.body) {
       for await (const ev of parseAntigravitySSE(res.body.getReader())) {
         full += ev.text;
         allImages.push(...ev.images);
+        allToolCalls.push(...ev.toolCalls);
         usage = ev.usage as typeof usage;
         finishReason = ev.finishReason;
       }
@@ -554,7 +592,15 @@ export async function executeAntigravity(
     const response: ChatCompletionResponse = {
       id: `chatcmpl-${Date.now()}`,
       model,
-      choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: finishReason }],
+      choices: [{
+        index: 0,
+        message: {
+          role: "assistant",
+          content,
+          ...(allToolCalls.length ? { tool_calls: allToolCalls } : {}),
+        },
+        finish_reason: allToolCalls.length ? "tool_calls" : finishReason,
+      }],
       usage,
     };
     return { response, providerId: "antigravity", model, latencyMs, quota: null };

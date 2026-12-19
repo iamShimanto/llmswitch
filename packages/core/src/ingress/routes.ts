@@ -892,7 +892,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
               write("content_block_start", {
                 type: "content_block_start",
                 index: 1 + idx,
-                content_block: { type: "tool_use", id, name, input: {} },
+                content_block: {
+                  type: "tool_use", id, name, input: {},
+                  ...((tc as { thought_signature?: string }).thought_signature
+                    ? { thought_signature: (tc as { thought_signature?: string }).thought_signature }
+                    : {}),
+                },
               });
             }
             const block = toolBlocks.get(idx)!;
