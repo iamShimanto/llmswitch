@@ -163,6 +163,7 @@ export interface ChatCompletionRequest {
   stream?: boolean;
   tools?: ToolDef[];
   tool_choice?: unknown;
+  parallel_tool_calls?: boolean;
 }
 
 export interface ChatCompletionResponse {
