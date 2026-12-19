@@ -95,6 +95,9 @@ export interface MessageToolCall {
   id?: string;
   type?: string;
   function?: { name: string; arguments?: string };
+  /** Gemini 3 thoughtSignature from the original functionCall part —
+   *  must be echoed back on the next turn or upstream rejects. */
+  thought_signature?: string;
 }
 
 /** Minimal OpenAI-style chat completion request (subset we support). */
@@ -146,6 +149,7 @@ export interface ToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  thought_signature?: string;
 }
 
 export interface ChatCompletionRequest {

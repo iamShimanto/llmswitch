@@ -1,5 +1,15 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-20: **v0.1.18 — Antigravity/Gemini tool calling fixed.**
+> The Gemini translator now sends `functionDeclarations` (JSON Schema
+> sanitized to the Gemini subset) + `toolConfig` from tools/tool_choice,
+> and converts `functionCall` response parts back to OpenAI `tool_calls`
+> (stream + non-stream, `finish_reason: "tool_calls"`). The Antigravity
+> executor surfaces tool calls too (cumulative snapshots deduped), so
+> Claude Code / Codex tool use works on Antigravity and native Gemini
+> models. Gemini 3 `thoughtSignature` is preserved through
+> tool_calls/tool_use and echoed back on the next turn.
+>
 > UPDATE 2026-12-20: **v0.1.17 — Codex Responses tool calling fixed.**
 > `/v1/responses` now translates function tools, `tool_choice`
 > (auto/none/required/specific), `parallel_tool_calls`, and
