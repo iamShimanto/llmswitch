@@ -1,5 +1,17 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-20: **v0.1.17 — Codex Responses tool calling fixed.**
+> `/v1/responses` now translates function tools, `tool_choice`
+> (auto/none/required/specific), `parallel_tool_calls`, and
+> `function_call` / `function_call_output` round-trip items; streaming
+> emits the spec `function_call` event sequence
+> (`output_item.added` → `function_call_arguments.delta/.done` →
+> `output_item.done` → `response.completed` with output + usage), and
+> non-streaming returns `function_call` output items. Codex CLI works
+> via `wire_api = "responses"` (see USER_MANUAL §6). Non-function
+> built-in tool types (web_search, local_shell, custom) are ignored
+> safely instead of crashing the request.
+>
 > UPDATE 2026-12-10: **v0.1.16 — per-model settings.** Every model
 > (built-in + custom) can have its own system prompt, max input
 > tokens, max output tokens and context window size — Provider detail

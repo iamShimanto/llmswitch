@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type Express } from "express";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { chatToResponses, responsesToChat } from "./responses.js";
+import { chatToResponses, responsesToChat, ResponsesStreamTranslator } from "./responses.js";
 import {
   beginSseResponse,
   safeStreamEnd,
@@ -595,7 +595,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
               delta?: {
                 content?: string | null;
                 reasoning_content?: string | null;
-                tool_calls?: Array<{ function?: { arguments?: string } }>;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  type?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
               };
             }>;
           };
@@ -1148,7 +1153,11 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
       instructions: req.body?.instructions,
       max_output_tokens: req.body?.max_output_tokens,
       temperature: req.body?.temperature,
+      top_p: req.body?.top_p,
       stream: req.body?.stream,
+      tools: req.body?.tools,
+      tool_choice: req.body?.tool_choice,
+      parallel_tool_calls: req.body?.parallel_tool_calls,
     });
     const strategy: StrategyName = effStrategy();
     try {
@@ -1161,9 +1170,8 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         const respId = `resp_${randomBytes(12).toString("hex")}`;
         beginSseResponse(res);
         const stopHeartbeat = startSseHeartbeat(res, "responses", effSseHeartbeatMs());
-        const write = (type: string, data: unknown) =>
-          safeStreamWrite(res, `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-        write("response.created", { type: "response.created", response: { id: respId, object: "response", model } });
+        const translator = new ResponsesStreamTranslator(respId, model);
+        safeStreamWrite(res, translator.createdEvent());
         let upstreamUsage: { prompt_tokens: number; completion_tokens: number; completion_tokens_details?: unknown } | null = null;
         let completionText = "";
         let reasoningText = "";
@@ -1192,12 +1200,16 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           for (const tc of delta?.tool_calls ?? []) {
             if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
           }
-          if (delta?.content) {
-            write("response.output_text.delta", {
-              type: "response.output_text.delta",
-              item_id: `msg_${respId}`,
-              delta: delta.content,
-            });
+          if (delta && (delta.content || delta.tool_calls?.length)) {
+            for (const ev of translator.pushDelta({
+              content: delta.content,
+              tool_calls: delta.tool_calls as Array<{
+                index?: number; id?: string; type?: string;
+                function?: { name?: string; arguments?: string };
+              }>,
+            })) {
+              safeStreamWrite(res, ev);
+            }
           }
         }
         const resolvedUsage: ResolvedStreamUsage = resolveStreamUsage({
@@ -1208,17 +1220,12 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           reasoningText,
         });
         stopHeartbeat();
-        write("response.completed", {
-          type: "response.completed",
-          response: {
-            id: respId, object: "response", model, status: "completed",
-            usage: {
-              input_tokens: resolvedUsage.promptTokens,
-              output_tokens: resolvedUsage.completionTokens,
-              total_tokens: resolvedUsage.promptTokens + resolvedUsage.completionTokens,
-            },
-          },
-        });
+        for (const ev of translator.finish({
+          input_tokens: resolvedUsage.promptTokens,
+          output_tokens: resolvedUsage.completionTokens,
+        })) {
+          safeStreamWrite(res, ev);
+        }
         safeStreamEnd(res);
         const respStreamLatency = Date.now() - started;
         const respStreamCost = costUsd(

@@ -322,6 +322,23 @@ Model:    auto
   Base URL" to `http://localhost:8080/v1`.
 - **Cline** (VS Code): settings → API Provider = "OpenAI Compatible",
   Base URL `http://localhost:8080/v1`, API Key `<key>`, Model `auto`.
+- **Codex CLI** (`~/.codex/config.toml`): tool calling runs over the
+  Responses API —
+
+  ```toml
+  model = "nvidia:nvidia/nemotron-3-ultra-550b-a55b"
+  model_provider = "llmswitch"
+
+  [model_providers.llmswitch]
+  name = "LLMSwitch"
+  base_url = "http://localhost:8080/v1"
+  env_key = "LLMSWITCH_API_KEY"
+  wire_api = "responses"
+  ```
+
+  Set `LLMSWITCH_API_KEY` to your gateway key in the environment.
+  Any tool-capable model works; pin one with `provider:model` or use a
+  combo name.
 
 The CLI prints the same snippets for you (from the repo root, after a build):
 
