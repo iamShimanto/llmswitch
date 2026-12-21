@@ -36,6 +36,7 @@ import {
 import { SkillRegistry } from "../skills/index.js";
 import { runCombo, validateCombo, validateAnyCombo, type Combo } from "../combos/index.js";
 import { anthropicHeaders, fromAnthropicRequest, toAnthropicResponse, toAnthropicStopReason } from "../translator/anthropic.js";
+import { createOpenAIStreamNormalizer, normalizeChatResponse } from "../translator/openaiCompat.js";
 import { WEBCHAT_PROVIDER_IDS, WEBCHAT_IMAGE_PROVIDER_IDS, executeWebChatImage } from "../executor/webchat.js";
 import { executeDuckDuckGoImage } from "../executor/duckduckgo.js";
 import { executeAntigravityImageEdit } from "../executor/antigravity.js";
@@ -149,6 +150,7 @@ const ChatBody = z.object({
     )
     .optional(),
   tool_choice: z.unknown().optional(),
+  stream_options: z.object({ include_usage: z.boolean().optional() }).optional(),
 });
 
 /** Parse the provider ids the router attempted from its
@@ -587,14 +589,25 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         let completionText = "";
         let reasoningText = "";
         const toolArgs: string[] = [];
+        // Strict-client egress normalization (Antigravity invalid_union):
+        // reasoning-only deltas get content:"", tool fragments are
+        // completed, and the usage-only chunk we force upstream for
+        // accounting is forwarded only if the client asked for it.
+        // Accounting below still reads the RAW chunk.
+        const egress = createOpenAIStreamNormalizer({
+          model: result.model,
+          includeUsage: body.stream_options?.include_usage === true,
+        });
         for await (const chunk of result.stream) {
-          safeStreamWrite(res, `data: ${JSON.stringify(chunk)}\n\n`);
+          const normalized = egress.push(chunk);
+          if (normalized) safeStreamWrite(res, `data: ${JSON.stringify(normalized)}\n\n`);
           const c = chunk as {
             usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: unknown };
             choices?: Array<{
               delta?: {
                 content?: string | null;
                 reasoning_content?: string | null;
+                reasoning?: string | null;
                 tool_calls?: Array<{
                   index?: number;
                   id?: string;
@@ -614,6 +627,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
           const delta = c.choices?.[0]?.delta;
           if (typeof delta?.content === "string") completionText += delta.content;
           if (typeof delta?.reasoning_content === "string") reasoningText += delta.reasoning_content;
+          else if (typeof delta?.reasoning === "string") reasoningText += delta.reasoning;
           for (const tc of delta?.tool_calls ?? []) {
             if (typeof tc.function?.arguments === "string") toolArgs.push(tc.function.arguments);
           }
@@ -702,7 +716,7 @@ export function registerRoutes(app: Express, deps: RouteDeps): void {
         responsePreview: (effPiiRedact() ? redactPii(displayText(r.choices[0]?.message).text).text : displayText(r.choices[0]?.message).text).slice(0, 500),
         fullBody: body,
       });
-      res.json({ ...r, provider: result.providerId, cached: result.cached === true || undefined });
+      res.json({ ...normalizeChatResponse(r, result.model), provider: result.providerId, cached: result.cached === true || undefined });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const vision = isVisionNotSupported(err);
