@@ -1,5 +1,16 @@
 # LLMSwitch — Full Feature List (v2 — complete)
 
+> UPDATE 2026-12-21: **v0.1.19 — strict OpenAI egress (Antigravity IDE
+> invalid_union fix).** `/v1/chat/completions` now normalizes every
+> streamed chunk: reasoning-only deltas carry `content: ""` plus
+> canonical `reasoning_content` (provider `reasoning`/`channel` folded
+> in), tool-call fragments are completed (index/id/type/name carried
+> across fragments), finish_reason is mapped onto the OpenAI enum, and
+> the usage-only final chunk is forwarded only when the client sent
+> `stream_options.include_usage`. Non-streaming replies get the same
+> treatment (`content: null` -> `""`). Reasoning is preserved, not
+> dropped.
+>
 > UPDATE 2026-12-20: **v0.1.18 — Antigravity/Gemini tool calling fixed.**
 > The Gemini translator now sends `functionDeclarations` (JSON Schema
 > sanitized to the Gemini subset) + `toolConfig` from tools/tool_choice,
